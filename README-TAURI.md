@@ -1,6 +1,6 @@
 # 災難公關卡包編輯器 — Tauri 2（WebView2 + Rust）
 
-本儲存庫基於上游專案 **[felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor)** 整合 **Tauri 2 + Rust + WebView2**，保留原專案所有前端功能與 `window.desktop` 安全機制，大幅縮小 Windows 發行體積。
+本儲存庫基於上游專案 **[felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor)** 整合 **Tauri 2 + Rust + WebView2**，保留原專案前端功能與 `window.desktop` 介面。
 
 > [!IMPORTANT]
 > 本專案為第三方製作，和《災難公關》遊戲作者、發行商無任何關係。
@@ -9,52 +9,49 @@
 
 前往 **[Releases v0.1.0](https://github.com/pig23866/disasterpr-editor-tauri/releases/tag/v0.1.0)** 下載：
 
-- **`disasterpr-editor-tauri_0.1.0_x64-setup.exe`**（3.5 MB）：Windows NSIS 安裝程式（建議使用）
-- **`disasterpr-editor-tauri.exe`**（12 MB）：單檔免安裝版（已內嵌 `WebView2Loader.dll`，無需額外 DLL）
+- **`disasterpr-editor-tauri_0.1.0_x64-setup.exe`**（3.5 MB）：Windows NSIS 安裝程式
+- **`disasterpr-editor-tauri.exe`**（12 MB）：單檔免安裝版（已內嵌 `WebView2Loader.dll`）
 
-> **環境與提醒**
-> - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已內建）。
+> **環境與限制**
+> - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**。
 > - 本版以 Linux `x86_64-pc-windows-gnu`（`mingw-w64` + `nsis`）交叉編譯，未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
+> - **實機測試狀態**：最初的動態連結 `WebView2Loader.dll` 版本已在 Windows 開啟並於工作管理員觀察行程；後續加入 `additionalBrowserArgs`、去背圖示與內嵌 `WebView2Loader.dll` 的單檔版本尚未在 Windows 實機驗證。
 
 ## 與原版（Electron）的差異
 
-| 項目 | 原版（Electron 45） | 本版（Tauri 2 + WebView2） |
+| 項目 | 原版（`felix920506/disasterpr-editor`） | 本版（Tauri 2 + WebView2） |
 | --- | --- | --- |
-| 桌面框架 | Electron（Node.js + 內建 Chromium） | Tauri 2（Rust + 系統 WebView2） |
-| 前端程式碼 | `index.html`、`css/`、`js/`、`assets/` | **完全相同**（透過 `scripts/stage-web.mjs` 打包至 `dist-web/`） |
+| 桌面框架 | Electron `45.5.0` | Tauri `2`（Rust + 系統 WebView2） |
+| 前端檔案 | `index.html`、`css/`、`js/`、`assets/` | 相同（由 `scripts/stage-web.mjs` 複製至 `dist-web/`） |
 | 橋接層 | `desktop/preload.cjs` | `js/tauri-shim.js`（在 `index.html` 的 `js/app.js` 之前載入） |
-| 安裝檔大小 | ~80–120+ MB | **3.5 MB**（NSIS） |
-| 免安裝版 | 需攜帶完整目錄 | **12 MB 單檔**（已內嵌 `WebView2Loader.dll`） |
-| 執行期記憶體（優化前實測） | 157.1 MB（4 行程） | 172.9 MB（7 行程；Rust 主程式僅 3.8 MB） |
+| Windows 安裝檔大小 | 未實測（原版 `package.json` 含 `nsis`、`portable` 目標） | **3.5 MB**（NSIS） |
+| Windows 免安裝版 | 未實測 | **12 MB 單檔**（已內嵌 `WebView2Loader.dll`） |
+| 執行期記憶體（加入 `additionalBrowserArgs` 前的 Windows 工作管理員截圖） | **157.1 MB**（4 行程；Renderer 處於效率模式） | **172.9 MB**（7 行程；Rust 主程式 3.8 MB） |
 
-## 本版額外調整
+## 本版調整內容
 
-1. **去背圓角圖示**：移除原 `build/icon.png` 四角白邊並進行邊緣反鋸齒去混色，重新產生 `src-tauri/icons/icon.ico` 與各尺寸圖示。
-2. **單檔內嵌 `WebView2Loader.dll`**：透過 `src-tauri/vendor/webview2_loader_shim.c` 與 `src-tauri/build.rs`（僅在 `windows + gnu` 生效）以 `.incbin` 將官方 DLL（158 KB）內嵌進執行檔。首次呼叫時自動釋放至 `%LOCALAPPDATA%\io.github.felix920506.disasterpr-editor\WebView2Loader.dll`（失敗則退回 `%TEMP%`）並動態載入。
-3. **低記憶體 WebView2 啟動參數**：在 `src-tauri/tauri.conf.json` 的 `additionalBrowserArgs` 停用 GPU 硬體合成、Crashpad 損毀回報與不需要的 Edge 背景功能。
-4. **建置設定調整**：`src-tauri/Cargo.toml` 將 `crate-type` 設為 `["rlib"]`，避免交叉編譯與低記憶體環境連結時產生多餘的 DLL/OOM。
+1. **去背圓角圖示**：移除原 `build/icon.png` 四角不透明白色背景並對圓角邊緣去白邊，存為 `build/icon.png`（及 `build/icon-transparent.png`，皆為 1024×1024 RGBA），再由 `tauri-cli icon` 產生 `src-tauri/icons/` 內各尺寸圖示與 `icon.ico`。
+2. **單檔內嵌 `WebView2Loader.dll`**：透過 `src-tauri/vendor/webview2_loader_shim.c` 與 `src-tauri/build.rs`（僅在 `target_os = "windows"` 且 `target_env = "gnu"` 時啟用），以 `.incbin` 將 `src-tauri/vendor/WebView2Loader.dll`（158 KB）內嵌進執行檔。程式首次呼叫 WebView2 函式時，會將 DLL 釋放至 `%LOCALAPPDATA%\io.github.felix920506.disasterpr-editor\WebView2Loader.dll`（失敗則退回 `%TEMP%\disasterpr-editor-WebView2Loader.dll`）並以 `LoadLibraryW` 載入；已存在且檔案大小相同時不重複寫入。已以 `x86_64-w64-mingw32-objdump -p` 確認執行檔無 `WebView2Loader.dll` 匯入項。
+3. **WebView2 啟動參數**：在 `src-tauri/tauri.conf.json` 的 `additionalBrowserArgs` 加入 `--disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-crash-reporter --disable-breakpad --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-translate --disable-default-apps --no-first-run --disable-features=msSmartScreenProtection,msEdgeTranslation,msEdgeShopping`。實際節省多少記憶體尚未在 Windows 實測。
+4. **Rust 建置設定**：`src-tauri/Cargo.toml` 將 `crate-type` 由 `["staticlib", "cdylib", "rlib"]` 改為 `["rlib"]`。
 
-## 已實作項目
+## 已實作項目（`src-tauri/src/`）
 
-- **全部 12 個 `window.desktop` API**：`info`、`findSettings`、`readSettings`、`chooseSettings`、`saveSettings`、`saveSettingsAs`、`findWorkshop`、`chooseWorkshop`、`revealWorkshop`、`revealSettings`、`revokeConsent`、`checkUpdate`。
+- **12 個 `window.desktop` API**：`info`、`findSettings`、`readSettings`、`chooseSettings`、`saveSettings`、`saveSettingsAs`、`findWorkshop`、`chooseWorkshop`、`revealWorkshop`、`revealSettings`、`revokeConsent`、`checkUpdate`。
 - **安全與防呆機制**：
   - `allowed_files` 記憶體白名單（僅允許讀取搜尋到或使用者透過對話框選取的檔案）
-  - `consent.json` 與 `workshop-dirs.json` 存於 Tauri `app_data_dir`
-  - 覆寫 `settings.json` 前的 `mtime` 衝突警告、確認對話框、備份保留最新 20 份（`backups/`）、`.tmp` 原子寫入取代
-- **Windows Steam 路徑掃描**：透過 `reg query`（加上 `CREATE_NO_WINDOW` 避免閃出黑窗）查 Steam 路徑並解析 `libraryfolders.vdf`。
+  - `consent.json` 與 `workshop-dirs.json` 存於 Tauri `app_data_dir`；第一次搜尋會跳出「允許／不允許」對話框，按「允許」後直接寫入 `consent.json`（無額外勾選框）
+  - 覆寫 `settings.json` 前檢查 `mtime` 差異並跳出確認對話框、將原檔備份至 `app_data_dir/backups/`（保留最新 20 份）、寫入 `.tmp` 後再 `rename` 取代
+- **路徑掃描範圍（僅限目前 `src-tauri/src/` 實作）**：
+  - 設定檔（`gamepaths.rs`）：Windows 掃描 `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json`；macOS 掃描原生路徑與 CrossOver Bottles；Linux 僅掃描 `$XDG_CONFIG_HOME/unity3d/TamaniDamani/DisasterPRPlus/settings.json`（不含 Proton／Wine）。
+  - Steam 工作坊（`workshop.rs`）：Windows 透過 `reg query`（加上 `CREATE_NO_WINDOW`）及預設 Steam 路徑讀取 `libraryfolders.vdf`；非 Windows 僅檢查 `~/.local/share/Steam`、`~/.steam/steam`、`~/Library/Application Support/Steam`（不含 `dosdevices` 對應、Flatpak 或 Snap 路徑）。
+- **檢查更新（`lib.rs`）**：目前查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.0`）。
 
 ## 自行建置
 
-### Windows 原生（MSVC）
+### Linux 交叉編譯 Windows（`x86_64-pc-windows-gnu`，本版建置方式）
 
-```sh
-npx @tauri-apps/cli@2 dev
-npx @tauri-apps/cli@2 build
-```
-
-### Linux 交叉編譯 Windows（`x86_64-pc-windows-gnu`）
-
-需先安裝 `gcc-mingw-w64-x86-64-win32`、`g++-mingw-w64-x86-64-win32`、`nsis` 與 `rustup target add x86_64-pc-windows-gnu`：
+需先安裝 `gcc-mingw-w64-x86-64-win32`、`g++-mingw-w64-x86-64-win32`、`nsis`，並執行 `rustup target add x86_64-pc-windows-gnu`：
 
 ```sh
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
@@ -65,13 +62,21 @@ WINDRES=x86_64-w64-mingw32-windres \
 npx -y @tauri-apps/cli@2 build --target x86_64-pc-windows-gnu --bundles nsis
 ```
 
-若建置環境記憶體較小（如 3 GB 以下），可加上：
+若建置環境記憶體較小（本次建置環境為 2.9 GiB RAM，啟用完整 LTO 連結時曾發生 OOM），可加上：
 
 ```sh
 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 ```
 
-## 備註
+### Windows 原生（MSVC）
 
-- **WebView2 Origin**：預設 `tauri.localhost` origin 穩定；若未來希望可攜版搬移執行檔後仍保留狀態一致性，可進一步將 `js/library.js` 的儲存層改成讀寫本地 `library.json`。
-- **原專案說明**：完整卡包規則與編輯器使用方式請見 [README.md](README.md)。
+```sh
+npx @tauri-apps/cli@2 dev
+npx @tauri-apps/cli@2 build
+```
+
+*(註：Windows 原生 MSVC 建置未在本次環境實測。)*
+
+## 其他說明
+
+- 完整卡包規則與前端編輯器操作方式請見 [README.md](README.md)。

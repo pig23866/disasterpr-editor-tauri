@@ -3,15 +3,15 @@
 # 災難公關卡包編輯器（Tauri 2 + WebView2 桌面版）
 
 > [!TIP]
-> 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 輕量桌面版**（安裝檔 3.5 MB／單檔免安裝版 12 MB）。
-> 下載位置、與原版（Electron）的差異及建置教學請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases v0.1.0](https://github.com/pig23866/disasterpr-editor-tauri/releases/tag/v0.1.0)**。
+> 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 桌面版**（Windows NSIS 安裝檔 3.5 MB／單檔免安裝版 12 MB）。
+> 下載位置、與原版（Electron）的差異、本版調整項目與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases v0.1.0](https://github.com/pig23866/disasterpr-editor-tauri/releases/tag/v0.1.0)**。
 
 在瀏覽器或桌面視窗中編輯《災難公關》遊戲的自訂卡包。
 
 > [!IMPORTANT]
-> 本專案為第三方製作，和遊戲作者、發行商無任何關係
+> 本專案為第三方製作，和遊戲作者、發行商無任何關係。
 
-本專案不收集任何遙測資料，卡包只儲存在你自己的裝置上。網頁版、桌面版與 Discord 機器人如何處理資料，請見[隱私權政策](PRIVACY.md)。
+本專案不收集任何遙測資料，卡包只儲存在你自己的裝置上。上游專案的隱私權政策保留於 [PRIVACY.md](PRIVACY.md)（其中包含本儲存庫未收錄之 Discord 機器人說明）。
 
 ## 目前支援範圍
 
@@ -31,23 +31,21 @@
 | 自動修復被通訊軟體改動的卡包（例如 `:[` 被換成 🙁、引號被換成 “ ”） | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
-| 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（Windows／macOS／Linux） |
+| 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（路徑依平台有所不同，見下方說明） |
 | 桌面版：直接儲存回設定檔或另存新檔（覆寫前自動備份） | ✅ 支援 |
 | 桌面版：讀取 Steam 工作坊訂閱的卡包並顯示啟用狀態 | ✅ 支援（只讀，可複製到我的卡包） |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
-## 各平台測試狀態
+## 測試狀態
 
-| 平台 | 狀態 |
+| 平台／版本 | 狀態 |
 | --- | --- |
-| 桌面版：macOS | ✅ 已在實機測試 |
-| 桌面版：Windows | ⚠️ 尚未在實機測試 |
-| 桌面版：Linux（AppImage） | ⚠️ 尚未在實機測試 |
-| Discord 機器人：Docker（Linux） | ✅ 已在實機測試 |
-| Discord 機器人：Windows 執行檔 | ✅ 已在實機測試 |
+| Windows（Tauri 2，初始動態連結 `WebView2Loader.dll` 版） | ⚠️ 已在 Windows 開啟並於工作管理員觀察行程；未逐項實測所有功能 |
+| Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 尚未在 Windows 實機測試 |
+| macOS／Linux（Tauri 2） | ⚠️ 尚未建置或測試 |
 
-遇到問題時歡迎[回報](https://github.com/felix920506/disasterpr-editor/issues)。
+上游專案問題可回報至 [felix920506/disasterpr-editor/issues](https://github.com/felix920506/disasterpr-editor/issues)；本 Tauri 版本的問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)。
 
 ## 卡包規則
 
@@ -97,48 +95,35 @@
 - 欄位數量維持原檔的數量；圖片卡包欄位（`imageDeckShelfData`）原樣保留。
 - 若欄位對應的卡包已從列表刪除，下載時該欄位保留設定檔原本的內容。
 
-### 桌面版
+### 桌面版（Tauri 2）
 
-桌面版（Electron）直接使用與網頁版相同的介面檔案（`index.html`、`css`、`js`、`assets`），只多了讀取與儲存本機設定檔的功能：
+本版透過 `js/tauri-shim.js` 將 `window.desktop` 轉接至 Rust 後端（`src-tauri/src/`）：
 
-- 在「遊戲設定檔」對話框按「從電腦中尋找」。第一次會跳出系統對話框，列出要搜尋的位置並詢問是否允許；可勾選「記住我的選擇」，之後可按「取消記住的同意」撤銷。
-- 找到一個設定檔時直接讀取；找到多個時（例如多個 CrossOver 容器）依修改時間列出，由使用者選擇。找不到時可按「自行選擇檔案…」。
+- 在「遊戲設定檔」對話框按「從電腦中尋找」。第一次會跳出系統對話框，列出要搜尋的位置並詢問「允許／不允許」；按下「允許」後會記錄在 `app_data_dir/consent.json`，之後可透過撤銷功能移除 `consent.json` 與已記住的工作坊資料夾清單。
+- 找到一個設定檔時直接讀取；找到多個時依修改時間排序，由使用者選擇。找不到時可按「自行選擇檔案…」。
 - 搜尋與讀取不會修改或上傳任何檔案。
-- 編輯完成後按「儲存設定檔」寫回來源檔案，或按「另存新檔…」選擇位置（貼上或拖放開啟、沒有來源路徑時只能另存新檔）。「匯出多個卡包」的「放入遊戲設定檔」在桌面版也會改為儲存。
-- 每次寫回來源檔案前都會以系統對話框確認，提醒先關閉遊戲（遊戲執行中會覆蓋設定檔且不會重新讀取，要重開遊戲才會讀取新檔）；若檔案在讀取後被修改過（例如遊戲寫入），對話框會特別警告。
-- 覆寫既有檔案前，會把原檔備份到桌面版的應用程式資料夾（Electron 的 `userData`）中的 `backups`，保留最新 20 份；儲存後的提示可按「顯示備份」。
-- 寫入時先寫到暫存檔再取代原檔，並確認內容是有效的遊戲設定檔，避免寫入中斷或內容錯誤而損毀原檔。
-- 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
-- 按頂端的「工作坊卡包」可列出在 Steam 工作坊訂閱的卡包（與設定檔共用同一個同意）。編輯器會從 Steam 的 `libraryfolders.vdf` 找出所有遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`；CrossOver／Wine 容器中的 Windows 路徑會透過 `dosdevices` 對應回本機路徑，Windows 則從登錄檔讀取 Steam 位置。找不到時可按「自行選擇資料夾…」（會記住，取消同意時一併忘記）。
-- 工作坊卡包只能讀取。開啟設定檔後會依 `selectedCommunityFileIds` 標示哪些卡包已在遊戲中啟用；要修改時按「複製到我的卡包」建立一份一般卡包；複製前的確認視窗會提醒尊重原作者的著作權，並附上開啟該卡包 Steam 工作坊頁面的連結。儲存或下載設定檔時，工作坊卡包的啟用狀態原樣保留。
-- 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
+- 編輯完成後按「儲存設定檔」寫回來源檔案，或按「另存新檔…」選擇位置。
+- 每次寫回來源檔案前都會以系統對話框確認，提醒先關閉遊戲；若檔案在讀取後 `mtime` 變動，對話框會顯示警告。
+- 覆寫既有檔案前，會把原檔備份到 Tauri 的 `app_data_dir/backups/`，保留最新 20 份。
+- 寫入時先檢查內容是否為有效 JSON 且含 `deckShelfData` 欄位，再寫入暫存檔（`.tmp`）後取代原檔。
+- **工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意。從 Steam 的 `libraryfolders.vdf` 找出遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。找不到時可按「自行選擇資料夾…」（記於 `app_data_dir/workshop-dirs.json`）。工作坊卡包僅供讀取，可複製到「我的卡包」。
+- **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.0`）。
 
-**檢查更新**：桌面版啟動時會向 GitHub 查詢最新的 Release（`js/update.js`），有新版本且已上傳這個平台的安裝檔時，在頁面上方顯示通知與下載連結；不會自動下載或安裝。可以「略過這個版本」，或在「檢查更新」對話框中手動檢查、關閉「啟動時自動檢查更新」（記在 Local Storage）。**版本號**：程式中不寫死版本號（`package.json` 只有 `0.0.0-dev` 佔位），由 CI 在建置時以 `scripts/build-version.mjs` 填入：推送 `v*` 標籤時為標籤的版本號（例如 `v0.1` → `0.1.0`）；其他建置為開發版本 `0.0.0-dev-<commit>`。開發版本與 `npm run desktop` 啟動時會在頁面上方提示「正在使用開發版本」，也不檢查更新。
-
-網頁版在電腦（Windows／macOS／Linux）的瀏覽器開啟時，頁面上方會顯示一則提示，連到最新的 GitHub Release 下載桌面版；按「不再顯示」後記在 Local Storage（`disasterpr-editor:desktop-hint-dismissed`）。手機與平板不會顯示。
-
-搜尋位置（`desktop/gamepaths.js`）：
+`src-tauri/src/gamepaths.rs` 搜尋設定檔的位置：
 
 | 平台 | 位置 |
 | --- | --- |
 | Windows | `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json` |
-| macOS（CrossOver） | `~/Library/Application Support/CrossOver/Bottles/*/drive_c/users/*/AppData/LocalLow/TamaniDamani/DisasterPRPlus/settings.json` |
-| Linux（Steam Proton） | `<Steam 遊戲庫>/steamapps/compatdata/*/pfx/drive_c/users/steamuser/AppData/LocalLow/TamaniDamani/DisasterPRPlus/settings.json`（Steam 位置包含 `~/.local/share/Steam`、`~/.steam/steam`、Flatpak、Snap，以及 `libraryfolders.vdf` 中的其他遊戲庫） |
-| 其他 | Wine（`$WINEPREFIX` 或 `~/.wine`）；原生版的 `~/Library/Application Support/TamaniDamani/DisasterPRPlus`、`~/.config/unity3d/TamaniDamani/DisasterPRPlus` |
+| macOS | `~/Library/Application Support/TamaniDamani/DisasterPRPlus/settings.json`、`~/Library/Application Support/CrossOver/Bottles/*/drive_c/users/*/AppData/LocalLow/TamaniDamani/DisasterPRPlus/settings.json` |
+| Linux | `$XDG_CONFIG_HOME/unity3d/TamaniDamani/DisasterPRPlus/settings.json`（預設 `~/.config/unity3d/...`） |
 
-Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，尚未在實機上確認。
+`src-tauri/src/workshop.rs` 掃描 Steam 根目錄：
 
-#### macOS：第一次開啟
-
-GitHub Release 上的 macOS 版已經過 Apple 的 Developer ID 簽章與公證，解壓縮後把 `DisasterPR Editor.app` 移到「應用程式」資料夾，點兩下開啟，在「這是從網際網路下載的 App」的提示中按「打開」即可。
-
-若下載的是沒有簽章的建置（例如在沒有設定 Apple 憑證的 fork 上建置），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開」。App 並沒有損壞，請在「終端機」執行下面的指令移除隔離標記（quarantine）後再開啟：
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
-```
-
-若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。
+| 平台 | 位置 |
+| --- | --- |
+| Windows | 登錄檔 `HKCU\Software\Valve\Steam\SteamPath`、`HKLM\SOFTWARE\WOW6432Node\Valve\Steam\InstallPath`、`C:\Program Files (x86)\Steam`、`C:\Program Files\Steam` |
+| 非 Windows | `~/.local/share/Steam`、`~/.steam/steam`、`~/Library/Application Support/Steam` |
 
 ### 卡包來源
 
@@ -148,37 +133,48 @@ xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
 
 所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
 
-- 資料只存在目前這個瀏覽器，不會上傳；清除瀏覽器資料、換瀏覽器或裝置就看不到，重要的卡包請匯出備份。
+- 資料只存在目前這個環境的儲存空間，不會上傳；清除資料、換瀏覽器或裝置就看不到，重要的卡包請匯出備份。
 - 同時開多個分頁時，任一分頁的修改會同步到其他分頁。
-- 儲存空間不足或瀏覽器禁止使用 Local Storage（例如部分隱私模式）時，會顯示警告。
+- 儲存空間不足或禁止使用 Local Storage 時，會顯示警告。
 - 舊版編輯器暫存的單一卡包會在第一次開啟時自動移到卡包列表。
 - 頁尾有[隱私權政策](PRIVACY.md)的連結。
 
 ## 專案結構
 
 ```
-index.html          頁面
-css/style.css       樣式（支援深色模式）
-js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
-js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
-js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
-js/workshop.js      工作坊卡包（pack.json）轉換為一般卡包（不依賴 DOM）
-js/update.js        版本號與從 GitHub Releases 檢查新版本（桌面版與機器人共用）
-js/app.js           編輯器介面
-desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意、儲存確認、檢查更新與 IPC）
-desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
-desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
-desktop/workshop.js 尋找並讀取 Steam 工作坊卡包（不依賴 Electron）
-desktop/settingsfile.js 寫入設定檔、備份與驗證（不依賴 Electron）
-build/icon.png      桌面版圖示
-bot/                Discord 機器人（見 bot/README.md）
-scripts/build-version.mjs CI 建置時決定版本號（標籤 → 正式版本，其他 → 0.0.0-dev-<commit>）
-tests/              核心邏輯的單元測試（node:test）
+index.html                          頁面（已於 js/app.js 前載入 js/tauri-shim.js）
+css/style.css                       樣式
+assets/icon.svg                     網頁圖示
+js/cardpack.js                      核心邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
+js/library.js                       多卡包管理與儲存（不依賴 DOM）
+js/settings.js                      遊戲設定檔的解析與輸出（不依賴 DOM）
+js/workshop.js                      工作坊卡包（pack.json）轉換為一般卡包（不依賴 DOM）
+js/update.js                        前端更新檢查輔助模組（保留自上游）
+js/history.js                       變更歷史
+js/tauri-shim.js                    Tauri 2 前端橋接層（提供 window.desktop）
+js/app.js                           編輯器介面
+scripts/stage-web.mjs               複製純前端靜態檔案至 dist-web/
+scripts/after-pack.mjs              保留自上游的 Electron 打包腳本（本版不使用）
+scripts/build-version.mjs           保留自上游的版本號腳本（本版不使用）
+build/icon.png                      去背後的 1024×1024 圖示
+build/icon-transparent.png          與 build/icon.png 相同的去背圖示
+src-tauri/Cargo.toml                Rust 相依與建置設定
+src-tauri/tauri.conf.json           Tauri 2 視窗、圖示與打包設定（含 additionalBrowserArgs）
+src-tauri/build.rs                  windows + gnu 下將 WebView2Loader.dll 內嵌為靜態庫
+src-tauri/capabilities/default.json Tauri 權限設定
+src-tauri/icons/                    各平台圖示（由 tauri-cli icon 產生）
+src-tauri/vendor/                   官方 WebView2Loader.dll 與純 kernel32 轉發層 C 檔
+src-tauri/src/main.rs               程式進入點
+src-tauri/src/lib.rs                Tauri commands（12 個 window.desktop API）
+src-tauri/src/gamepaths.rs          設定檔路徑搜尋
+src-tauri/src/settingsfile.rs       設定檔驗證、備份與暫存檔寫入
+src-tauri/src/workshop.rs           Steam 工作坊掃描與讀取
+package.json                        保留自上游的設定檔（不含 desktop/、tests/）
 ```
 
 ## 核心模組 `js/cardpack.js`
 
-核心邏輯都在這個 ES Module 中，不依賴 DOM，可在瀏覽器或 Node.js 中重複使用（例如寫轉檔腳本、機器人等）。
+核心邏輯都在這個 ES Module 中，不依賴 DOM，可在瀏覽器或 Node.js 中重複使用。
 
 ```js
 import { parsePack, serializePack, validatePack, createPack, createQuestion } from './js/cardpack.js';
@@ -243,33 +239,10 @@ const text = buildSettings(doc, { pages, selected: [0, 2] }); // 其他設定逐
 
 ## 開發
 
-ES Module 無法從 `file://` 載入，請用本機伺服器開啟：
+ES Module 無法從 `file://` 載入，本地瀏覽前端請用伺服器開啟：
 
 ```sh
 npm start          # 等同 python3 -m http.server 8000，然後開啟 http://localhost:8000
-npm test           # 執行單元測試（需要 Node.js 20 以上）
-npm install        # 安裝桌面版開發工具（Electron、electron-builder）
-npm run desktop    # 以桌面版開啟
-npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:win、dist:mac、dist:linux）
 ```
 
-`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置安裝檔並上傳為 Actions artifact；推送 `v*` 標籤時另外建立 GitHub Release 並附上安裝檔。Windows 與 Linux 版沒有簽章，Windows 可能出現 SmartScreen 警告。
-
-macOS 版在設定下列 repository secrets 時會以 Developer ID 簽章並送交 Apple 公證；沒有設定時建置未簽章版本（見[macOS：第一次開啟](#macos第一次開啟)），但推送 `v*` 標籤時缺少 secrets 會直接失敗。
-
-| Secret | 內容 |
-| --- | --- |
-| `MAC_CERT_P12_BASE64` | 從「鑰匙圈存取」匯出的「Developer ID Application」憑證（含私鑰）`.p12`，以 `base64 -i cert.p12 \| pbcopy` 轉成一行 |
-| `MAC_CERT_PASSWORD` | 匯出 `.p12` 時設定的密碼 |
-| `APPLE_API_KEY_P8` | App Store Connect API 金鑰 `AuthKey_XXXX.p8` 的完整內容 |
-| `APPLE_API_KEY_ID` | 該 API 金鑰的 Key ID |
-| `APPLE_API_ISSUER` | App Store Connect「整合」頁面上的 Issuer ID |
-
-## 部署到 GitHub Pages
-
-專案附有 `.github/workflows/pages.yml`：推送到 `main` 或開 PR 時只會跑測試；建立 `v*` 標籤（例如在 GitHub 網頁上發布新的 Release）時，測試通過後才部署網站。
-
-第一次使用前：
-
-1. 到 GitHub 儲存庫的 **Settings → Pages → Build and deployment**，將 **Source** 設為 **GitHub Actions**。
-2. 到 **Settings → Environments → github-pages → Deployment branches and tags**，新增標籤規則 `v*`，否則從標籤部署會被拒絕。
+`package.json` 保留自上游專案，其中的 `npm test`、`npm run desktop`、`npm run dist` 依賴的 `tests/` 與 `desktop/` 目錄未包含在此儲存庫中。Tauri 2 桌面版的建置方式請見 **[README-TAURI.md](README-TAURI.md)**。
