@@ -1,10 +1,12 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# 災難公關卡包編輯器
+# 災難公關卡包編輯器（Tauri 2 + WebView2 桌面版）
 
-在瀏覽器中編輯《災難公關》遊戲的自訂卡包，純靜態網頁，可直接部署到 GitHub Pages。
+> [!TIP]
+> 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 輕量桌面版**（安裝檔 3.5 MB／單檔免安裝版 12 MB）。
+> 下載位置、與原版（Electron）的差異及建置教學請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases v0.1.0](https://github.com/pig23866/disasterpr-editor-tauri/releases/tag/v0.1.0)**。
 
-另有 [Discord 機器人](bot/README.md)，讓 Discord 伺服器的成員共同維護卡包，使用相同的核心邏輯。
+在瀏覽器或桌面視窗中編輯《災難公關》遊戲的自訂卡包。
 
 > [!IMPORTANT]
 > 本專案為第三方製作，和遊戲作者、發行商無任何關係
