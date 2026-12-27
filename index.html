@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>災難公關卡包編輯器</title>
+  <meta name="description" content="編輯災難公關遊戲的文字卡包，支援遊戲匯入／匯出格式。">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#286679">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;800;900&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/tauri-shim.js"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/icon.svg" alt="" width="32" height="32">
+      <h1>災難公關卡包編輯器</h1>
+    </div>
+    <nav class="actions">
+      <button type="button" id="btn-settings">遊戲設定檔</button>
+      <button type="button" id="btn-workshop" hidden>工作坊卡包</button>
+      <button type="button" id="btn-import">匯入卡包</button>
+      <button type="button" id="btn-export-multi">匯出多個卡包</button>
+      <button type="button" id="btn-export" class="primary">匯出此卡包</button>
+      <button type="button" id="btn-update" hidden>檢查更新</button>
+      <a class="button" id="btn-report" href="https://github.com/felix920506/disasterpr-editor/issues/new/choose" target="_blank" rel="noopener" title="在 GitHub 回報問題或提出建議">回報問題</a>
+    </nav>
+  </header>
+
+  <div class="notices" id="desktop-hint" hidden>
+    <div class="notice">
+      <span>也有桌面版（Windows／macOS／Linux）：經你同意後可以直接從電腦中找到並讀取遊戲的設定檔。<a id="desktop-hint-link" href="https://github.com/felix920506/disasterpr-editor/releases/latest" target="_blank" rel="noopener">下載桌面版</a></span>
+      <button type="button" id="desktop-hint-close">不再顯示</button>
+    </div>
+  </div>
+  <div class="notices" id="dev-notice" hidden>
+    <div class="notice notice-warning" role="status">
+      <span id="dev-notice-text"></span>
+      <button type="button" id="dev-notice-close">知道了</button>
+    </div>
+  </div>
+  <div class="notices" id="update-notice" hidden>
+    <div class="notice">
+      <span id="update-notice-text"></span>
+      <span class="notice-actions">
+        <button type="button" id="update-notice-skip">略過這個版本</button>
+        <button type="button" id="update-notice-close">稍後提醒</button>
+      </span>
+    </div>
+  </div>
+  <div id="notices" class="notices" aria-live="polite"></div>
+
+  <div class="layout">
+  <aside class="card sidebar" aria-labelledby="pack-list-title">
+    <div class="sidebar-head">
+      <h2 id="pack-list-title">我的卡包 <span class="badge" id="pack-count">0</span></h2>
+      <div class="sidebar-actions">
+        <button type="button" id="btn-diff" title="比較兩個卡包的差異">比較</button>
+        <button type="button" id="btn-merge" title="選擇多個卡包合併為一個新卡包">合併</button>
+        <button type="button" id="btn-new">＋ 新增</button>
+      </div>
+    </div>
+    <ul class="pack-list" id="pack-list"></ul>
+    <div class="history-bar" role="group" aria-label="變更歷史">
+      <button type="button" id="btn-undo" disabled>↶ 復原</button>
+      <button type="button" id="btn-redo" disabled>↷ 重做</button>
+      <button type="button" id="btn-history" title="查看變更歷史，回到之前的任一步驟">變更歷史</button>
+    </div>
+    <p class="save-status" id="save-status" role="status"></p>
+  </aside>
+
+  <main class="editor">
+
+    <section class="card pack-info" aria-labelledby="pack-info-title">
+      <h2 id="pack-info-title" class="visually-hidden">卡包資訊</h2>
+      <div class="field grow">
+        <label for="pack-label">卡包名稱</label>
+        <input id="pack-label" type="text" autocomplete="off" placeholder="例如：我的卡包">
+        <p class="field-error" id="pack-label-error" hidden></p>
+      </div>
+      <dl class="meta">
+        <div><dt>類型</dt><dd id="pack-mode">—</dd></div>
+        <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
+        <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
+        <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
+        <div class="meta-origin"><dt>來源</dt><dd><button type="button" id="pack-origin" class="origin-button">未記錄</button></dd></div>
+      </dl>
+      <div class="pack-actions">
+        <button type="button" id="btn-pick">從其他卡包匯入</button>
+        <button type="button" id="btn-duplicate" title="以目前卡包的內容建立一個新卡包">複製卡包</button>
+        <button type="button" id="btn-delete" class="danger">刪除卡包</button>
+      </div>
+    </section>
+
+    <section class="card validation" id="validation" hidden>
+      <h2 id="validation-title"></h2>
+      <ul id="validation-list"></ul>
+    </section>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-questions" aria-controls="panel-questions" aria-selected="true">
+        題目 <span class="badge" id="tab-count-questions">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-answers" aria-controls="panel-answers" aria-selected="false">
+        答案 <span class="badge" id="tab-count-answers">0</span>
+      </button>
+    </div>
+
+    <section class="card panel" id="panel-questions" role="tabpanel" aria-labelledby="tab-questions">
+      <form class="add-bar add-question" id="add-question-form" autocomplete="off">
+        <div class="q-inputs">
+          <input name="segmentA" type="text" placeholder="第一段文字" aria-label="新題目第一段文字">
+          <span class="blank" aria-hidden="true"></span>
+          <input name="segmentB" type="text" placeholder="第二段文字" aria-label="新題目第二段文字">
+          <span class="blank blank-second" aria-hidden="true"></span>
+          <input name="segmentC" type="text" placeholder="第三段文字（可留空）" aria-label="新題目第三段文字（可留空）">
+        </div>
+        <button type="submit" class="primary">新增題目</button>
+      </form>
+      <p class="hint" id="add-question-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-questions" placeholder="搜尋題目…" aria-label="搜尋題目">
+        <button type="button" id="bulk-questions">批次新增</button>
+      </div>
+      <ol class="item-list question-list" id="question-list"></ol>
+      <p class="empty" id="questions-empty">還沒有題目。在上方輸入文字新增，或使用「批次新增」。</p>
+    </section>
+
+    <section class="card panel" id="panel-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
+      <form class="add-bar" id="add-answer-form" autocomplete="off">
+        <input name="answer" type="text" placeholder="輸入答案後按 Enter" aria-label="新答案">
+        <button type="submit" class="primary">新增答案</button>
+      </form>
+      <p class="hint" id="add-answer-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-answers" placeholder="搜尋答案…" aria-label="搜尋答案">
+        <button type="button" id="bulk-answers">批次新增</button>
+      </div>
+      <ol class="item-list answer-list" id="answer-list"></ol>
+      <p class="empty" id="answers-empty">還沒有答案。在上方輸入文字新增，或使用「批次新增」。</p>
+    </section>
+  </main>
+  </div>
+
+  <footer class="footer">
+    <p>支援遊戲「匯入／匯出」的文字卡包格式與遊戲設定檔（settings.json）中的文字卡包。圖片卡包尚未支援。</p>
+    <p>所有卡包與開啟的設定檔會自動儲存在此瀏覽器的 Local Storage，不會上傳到任何伺服器。清除瀏覽器資料或更換瀏覽器、裝置後就看不到了，重要的卡包請記得匯出備份。</p>
+    <p><a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a></p>
+  </footer>
+
+  <!-- 匯入 -->
+  <dialog id="dlg-import" aria-labelledby="dlg-import-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-import-title">匯入卡包</h2>
+      <p class="hint">貼上從遊戲匯出的卡包內容，匯入後會新增為一個新的卡包，不會覆蓋現有卡包。開啟遊戲設定檔（<code>settings.json</code>）時會自動切換到「遊戲設定檔」。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。一次選擇或拖放多個檔案時，每個檔案會各自成為一個卡包。</p>
+      <textarea id="import-text" rows="10" spellcheck="false" placeholder='{"mode":"general","label":"…","answers":[…],"questions":[…]}'></textarea>
+      <p class="field-error" id="import-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="import-paste">從剪貼簿貼上</button>
+        <label class="button">開啟檔案<input type="file" id="import-file" accept=".json,.txt,text/plain,application/json" multiple hidden></label>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="import-confirm" class="primary">匯入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 匯出 -->
+  <dialog id="dlg-export" aria-labelledby="dlg-export-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-export-title">匯出卡包</h2>
+      <fieldset class="style-choice">
+        <legend>輸出格式</legend>
+        <label><input type="radio" name="export-style" value="escaped" checked> 新版（<code>\uXXXX</code>）</label>
+        <label><input type="radio" name="export-style" value="raw"> 舊版（原始字元）</label>
+      </fieldset>
+      <p class="hint" id="export-style-hint" hidden></p>
+      <p class="field-error" id="export-error" role="alert" hidden></p>
+      <textarea id="export-text" rows="10" readonly spellcheck="false"></textarea>
+      <div class="dialog-actions">
+        <button type="button" id="export-download">下載檔案</button>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="export-copy" class="primary">複製到剪貼簿</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 批次新增 -->
+  <dialog id="dlg-bulk" aria-labelledby="dlg-bulk-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-bulk-title">批次新增</h2>
+      <p class="hint" id="bulk-hint"></p>
+      <textarea id="bulk-text" rows="12" spellcheck="false"></textarea>
+      <p class="field-error" id="bulk-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="bulk-confirm" class="primary">新增</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 合併卡包 -->
+  <dialog id="dlg-multi" class="wide" aria-labelledby="dlg-multi-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-multi-title">匯出多個卡包</h2>
+      <fieldset class="check-group">
+        <legend>要匯出的卡包（依列表順序）</legend>
+        <label class="inline-check select-all"><input type="checkbox" id="multi-all"> 全選 <span id="multi-count"></span></label>
+        <ul class="check-list" id="multi-list"></ul>
+      </fieldset>
+      <fieldset class="style-choice">
+        <legend>匯出方式</legend>
+        <label><input type="radio" name="multi-mode" value="merge" checked> 合併成一個卡包</label>
+        <label><input type="radio" name="multi-mode" value="settings"> 放入遊戲設定檔</label>
+      </fieldset>
+
+      <div id="multi-merge" class="dialog-section">
+        <p class="hint">將勾選的卡包合併成一個卡包匯出，重複的題目與答案（忽略前後空白）只保留一個。不會在「我的卡包」新增卡包。</p>
+        <div class="field">
+          <label for="multi-label">卡包名稱</label>
+          <input id="multi-label" type="text" autocomplete="off">
+        </div>
+        <p class="merge-preview" id="multi-merge-preview" aria-live="polite"></p>
+        <textarea id="multi-text" rows="5" readonly spellcheck="false"></textarea>
+      </div>
+
+      <div id="multi-settings" class="dialog-section" hidden>
+        <div id="multi-settings-none">
+          <p class="hint">要放入遊戲設定檔，請先開啟你的 <code>settings.json</code>。卡包以外的遊戲設定會原樣保留。替換設定檔前請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且要重開遊戲才會讀取新檔。</p>
+          <div class="dialog-actions">
+            <label class="button">開啟設定檔<input type="file" id="multi-settings-file" accept=".json,application/json,text/plain" hidden></label>
+          </div>
+        </div>
+        <div id="multi-settings-loaded" hidden>
+          <p class="hint" id="multi-settings-info"></p>
+          <fieldset class="style-choice">
+            <legend>放入方式</legend>
+            <label><input type="radio" name="multi-assign" value="replace" checked> 依序放入欄位 1 起，其餘欄位清空</label>
+            <label><input type="radio" name="multi-assign" value="fill"> 只放入空欄位，保留現有欄位</label>
+          </fieldset>
+          <label class="inline-check"><input type="checkbox" id="multi-enable" checked> 啟用放入的欄位</label>
+          <ol class="slot-preview" id="multi-slot-preview"></ol>
+        </div>
+      </div>
+
+      <fieldset class="style-choice" id="multi-style-group">
+        <legend>輸出格式</legend>
+        <label><input type="radio" name="multi-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
+        <label><input type="radio" name="multi-style" value="raw"> 舊版（原始字元）</label>
+      </fieldset>
+      <p class="field-error" id="multi-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="multi-copy">複製到剪貼簿</button>
+        <button type="button" id="multi-download" class="primary">下載檔案</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="dlg-merge" aria-labelledby="dlg-merge-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-merge-title">合併卡包</h2>
+      <p class="hint">勾選要合併的卡包，會建立一個新卡包並剔除重複的題目與答案（忽略前後空白）。原本的卡包預設會保留。</p>
+      <fieldset class="check-group">
+        <legend>要合併的卡包（至少兩個）</legend>
+        <ul class="check-list" id="merge-list"></ul>
+      </fieldset>
+      <div class="field">
+        <label for="merge-label">新卡包名稱</label>
+        <input id="merge-label" type="text" autocomplete="off">
+      </div>
+      <label class="inline-check"><input type="checkbox" id="merge-remove"> 合併後刪除原本的卡包</label>
+      <p class="merge-preview" id="merge-preview" aria-live="polite"></p>
+      <p class="field-error" id="merge-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="merge-confirm" class="primary">合併</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 比較卡包 -->
+  <dialog id="dlg-diff" class="wide" aria-labelledby="dlg-diff-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-diff-title">比較卡包</h2>
+      <p class="hint">類似 <code>diff</code> 指令：以 A 為舊版、B 為新版，列出從 A 變成 B 時刪除（<span class="diff-sign removed">−</span>）與新增（<span class="diff-sign added">＋</span>）的題目與答案。比對時忽略前後空白。</p>
+      <div class="diff-pick">
+        <div class="field grow">
+          <label for="diff-a">A（舊）</label>
+          <select id="diff-a"></select>
+        </div>
+        <button type="button" id="diff-swap" title="交換 A 與 B" aria-label="交換 A 與 B">⇄</button>
+        <div class="field grow">
+          <label for="diff-b">B（新）</label>
+          <select id="diff-b"></select>
+        </div>
+      </div>
+      <div class="diff-options">
+        <label class="inline-check"><input type="checkbox" id="diff-ignore-order" checked> 忽略順序（只比較有哪些項目）</label>
+        <label class="inline-check"><input type="checkbox" id="diff-full"> 顯示所有相同的項目</label>
+      </div>
+      <p class="merge-preview" id="diff-summary" aria-live="polite"></p>
+      <div class="diff-result" id="diff-result"></div>
+      <div class="dialog-actions">
+        <button type="button" id="diff-copy">複製為 diff 文字</button>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 從其他卡包匯入 -->
+  <dialog id="dlg-pick" class="wide" aria-labelledby="dlg-pick-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-pick-title">從其他卡包匯入</h2>
+      <p class="hint">勾選要加入「<span id="pick-target"></span>」的題目與答案。目前卡包已經有的項目會標示「已存在」，不會重複加入。</p>
+      <div class="pick-controls">
+        <div class="field grow">
+          <label for="pick-source">來源卡包</label>
+          <select id="pick-source"></select>
+        </div>
+        <div class="field grow">
+          <label for="pick-filter">搜尋</label>
+          <input id="pick-filter" type="search" placeholder="篩選題目與答案…">
+        </div>
+      </div>
+      <div class="pick-columns">
+        <fieldset class="check-group">
+          <legend>題目</legend>
+          <label class="inline-check select-all"><input type="checkbox" id="pick-q-all"> 全選 <span id="pick-q-count"></span></label>
+          <ul class="check-list" id="pick-q-list"></ul>
+        </fieldset>
+        <fieldset class="check-group">
+          <legend>答案</legend>
+          <label class="inline-check select-all"><input type="checkbox" id="pick-a-all"> 全選 <span id="pick-a-count"></span></label>
+          <ul class="check-list" id="pick-a-list"></ul>
+        </fieldset>
+      </div>
+      <div class="dialog-actions">
+        <span class="pick-summary" id="pick-summary"></span>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="pick-confirm" class="primary">匯入勾選項目</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 卡包來源 -->
+  <dialog id="dlg-origin" aria-labelledby="dlg-origin-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-origin-title">卡包來源</h2>
+      <p class="hint">記錄這個卡包最早是從哪裡來的。建立卡包時會自動記錄，之後編輯卡包內容不會改變；需要時可以在這裡手動修改。</p>
+      <div class="field">
+        <label for="origin-type">類型</label>
+        <select id="origin-type"></select>
+      </div>
+      <div class="field">
+        <label for="origin-detail">說明</label>
+        <input id="origin-detail" type="text" autocomplete="off" placeholder="例如：檔案名稱、原作者、網址">
+      </div>
+      <p class="hint" id="origin-info" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="origin-confirm" class="primary">儲存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 遊戲設定檔 -->
+  <dialog id="dlg-settings" class="wide" aria-labelledby="dlg-settings-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-settings-title">遊戲設定檔</h2>
+
+      <div id="settings-empty" class="dialog-section">
+        <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的文字卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
+        <div id="desktop-settings" class="desktop-box" hidden>
+          <p class="hint">桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；搜尋與讀取不會修改或上傳任何檔案。編輯完成後可以直接儲存回設定檔（每次儲存前都會再確認，並先備份原檔）。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+          <ul class="found-list" id="desktop-found" hidden></ul>
+          <p class="field-error" id="desktop-error" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" id="desktop-find" class="primary">從電腦中尋找</button>
+            <button type="button" id="desktop-choose">自行選擇檔案…</button>
+            <span class="spacer"></span>
+            <button type="button" id="desktop-revoke" hidden>取消記住的同意</button>
+          </div>
+        </div>
+        <textarea id="settings-text" rows="5" spellcheck="false" placeholder="也可以把設定檔的內容貼在這裡"></textarea>
+        <p class="field-error" id="settings-load-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <label class="button primary">開啟設定檔<input type="file" id="settings-file" accept=".json,application/json,text/plain" hidden></label>
+          <button type="button" id="settings-load-text">讀取貼上的內容</button>
+          <span class="spacer"></span>
+          <button value="close">關閉</button>
+        </div>
+      </div>
+
+      <div id="settings-loaded" class="dialog-section" hidden>
+        <p class="hint" id="settings-info"></p>
+        <p class="hint desktop-source" id="settings-source" hidden>
+          來源：<code id="settings-source-path"></code>
+          <button type="button" id="settings-reveal">在資料夾中顯示</button>
+          <button type="button" id="settings-reload">重新讀取</button>
+        </p>
+        <ol class="slot-list" id="slot-list"></ol>
+        <div class="settings-warn" id="settings-warn" role="alert" hidden></div>
+        <p class="hint community-summary" id="settings-community" hidden>
+          <span id="settings-community-text"></span>
+          <button type="button" id="settings-community-open" hidden>查看工作坊卡包</button>
+        </p>
+        <fieldset class="style-choice">
+          <legend>輸出格式</legend>
+          <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
+          <label><input type="radio" name="settings-style" value="raw"> 舊版（原始字元）</label>
+        </fieldset>
+        <p class="hint" id="settings-replace-hint">替換遊戲的設定檔前，請先關閉遊戲並備份原本的設定檔。遊戲執行中會覆蓋設定檔，而且不會重新讀取，替換後要重開遊戲才會生效。</p>
+        <p class="hint" id="settings-save-hint" hidden>儲存前請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。覆寫前會自動備份原本的設定檔。</p>
+        <div class="dialog-actions">
+          <button type="button" id="settings-unload" class="danger">關閉設定檔</button>
+          <label class="button">開啟其他設定檔<input type="file" id="settings-file-2" accept=".json,application/json,text/plain" hidden></label>
+          <span class="spacer"></span>
+          <button value="close">關閉</button>
+          <button type="button" id="settings-copy">複製內容</button>
+          <button type="button" id="settings-download" class="primary">下載設定檔</button>
+          <button type="button" id="settings-save-as" hidden>另存新檔…</button>
+          <button type="button" id="settings-save" class="primary" hidden>儲存設定檔</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Steam 工作坊卡包（桌面版，只讀） -->
+  <dialog id="dlg-workshop" class="wide" aria-labelledby="dlg-workshop-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-title">Steam 工作坊卡包</h2>
+      <p class="hint">這裡列出你在 Steam 工作坊訂閱的卡包。這些檔案由 Steam 管理，編輯器只會讀取、不會修改；想要修改時，請按「複製到我的卡包」建立一份自己的卡包。</p>
+      <p class="hint" id="workshop-status"></p>
+      <p class="field-error" id="workshop-error" role="alert" hidden></p>
+      <ul class="workshop-list" id="workshop-list"></ul>
+      <details class="workshop-dirs" id="workshop-dirs" hidden>
+        <summary>讀取的資料夾</summary>
+        <ul id="workshop-dir-list"></ul>
+      </details>
+      <div class="dialog-actions">
+        <button type="button" id="workshop-refresh">重新搜尋</button>
+        <button type="button" id="workshop-choose">自行選擇資料夾…</button>
+        <span class="spacer"></span>
+        <button value="close" class="primary">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 複製工作坊卡包前的確認 -->
+  <dialog id="dlg-workshop-copy" aria-labelledby="dlg-workshop-copy-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-copy-title">複製工作坊卡包</h2>
+      <p id="workshop-copy-summary"></p>
+      <p class="hint copyright-notice">工作坊卡包的內容屬於原作者。複製後的卡包僅供個人使用；若要修改後重新發布或分享，請先取得原作者同意並註明出處，尊重原作者的著作權。</p>
+      <p class="hint"><a id="workshop-copy-link" href="#" target="_blank" rel="noopener">在 Steam 開啟卡包頁面</a></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="workshop-copy-confirm" class="primary">複製到我的卡包</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 變更歷史 -->
+  <dialog id="dlg-history" aria-labelledby="dlg-history-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-history-title">變更歷史</h2>
+      <p class="hint">最新的變更在最上面。點選任一步驟即可回到當時的狀態；回到較早的步驟後，仍可再點選較新的步驟重做。做了新的變更後，較新的步驟就會被取代。變更歷史只保留在目前的分頁，重新整理或關閉頁面後會清除，最多保留 100 步。</p>
+      <ol class="history-list" id="history-list"></ol>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 檢查更新（桌面版） -->
+  <dialog id="dlg-update" aria-labelledby="dlg-update-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-update-title">檢查更新</h2>
+      <p id="update-status" aria-live="polite"></p>
+      <p class="hint">檢查更新時只會向 GitHub 查詢最新發布的版本號，不會傳送你的資料，也不會自動下載或安裝。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+      <label class="inline-check"><input type="checkbox" id="update-auto"> 啟動時自動檢查更新</label>
+      <div class="dialog-actions">
+        <a class="button" href="https://github.com/felix920506/disasterpr-editor/releases" target="_blank" rel="noopener">所有版本</a>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="update-check" class="primary">重新檢查</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action" hidden></button>
+  </div>
+
+  <noscript><p class="noscript">此編輯器需要啟用 JavaScript。</p></noscript>
+</body>
+</html>

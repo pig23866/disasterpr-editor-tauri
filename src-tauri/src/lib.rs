@@ -1,0 +1,607 @@
+mod gamepaths;
+mod settingsfile;
+mod workshop;
+
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_opener::OpenerExt;
+
+use gamepaths::{default_dialog_dir, describe_patterns, file_mtime_ms, find_settings_files, FoundSettingsFile, LocationPattern};
+use settingsfile::{write_settings_file, SavedFileResult, DEFAULT_KEEP_BACKUPS};
+use workshop::{find_workshop_dirs, read_workshop_dir, read_workshop_dirs, WorkshopDirInfo, WorkshopResult};
+
+const MAX_SETTINGS_BYTES: u64 = 32 * 1024 * 1024;
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest";
+
+#[derive(Default)]
+struct AppState {
+    allowed_files: Mutex<HashSet<PathBuf>>,
+    workshop_items: Mutex<HashMap<String, PathBuf>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BuildInfo {
+    dev: bool,
+    version: Option<String>,
+    commit: Option<String>,
+    label: String,
+    commit_url: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopInfo {
+    platform: String,
+    version: String,
+    build: BuildInfo,
+    consent: bool,
+    locations: Vec<LocationPattern>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FindSettingsResult {
+    consent: bool,
+    files: Vec<FoundSettingsFile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadSettingsResult {
+    path: String,
+    name: String,
+    text: String,
+    mtime_ms: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckResult {
+    status: String,
+    current: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsentFile {
+    read_game_settings: bool,
+    at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WorkshopDirsFile {
+    dirs: Vec<String>,
+}
+
+fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|e| format!("無法取得應用程式資料目錄：{e}"))
+}
+
+fn consent_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("consent.json"))
+}
+
+fn workshop_dirs_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("workshop-dirs.json"))
+}
+
+fn backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("backups"))
+}
+
+fn load_consent(app: &AppHandle) -> bool {
+    let Ok(p) = consent_path(app) else { return false };
+    let Ok(text) = fs::read_to_string(p) else { return false };
+    serde_json::from_str::<ConsentFile>(&text)
+        .map(|c| c.read_game_settings)
+        .unwrap_or(false)
+}
+
+fn save_consent(app: &AppHandle, value: bool) -> Result<(), String> {
+    let p = consent_path(app)?;
+    if value {
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let body = serde_json::to_string(&ConsentFile {
+            read_game_settings: true,
+            at: chrono::Utc::now().to_rfc3339(),
+        })
+        .map_err(|e| e.to_string())?;
+        fs::write(p, body).map_err(|e| e.to_string())?;
+    } else if p.exists() {
+        let _ = fs::remove_file(p);
+    }
+    Ok(())
+}
+
+fn load_chosen_workshop_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let Ok(p) = workshop_dirs_path(app) else { return Vec::new() };
+    let Ok(text) = fs::read_to_string(p) else { return Vec::new() };
+    serde_json::from_str::<WorkshopDirsFile>(&text)
+        .map(|f| f.dirs.into_iter().map(PathBuf::from).filter(|d| d.is_absolute()).collect())
+        .unwrap_or_default()
+}
+
+fn save_chosen_workshop_dirs(app: &AppHandle, dirs: &[PathBuf]) -> Result<(), String> {
+    let p = workshop_dirs_path(app)?;
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string(&WorkshopDirsFile {
+        dirs: dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect(),
+    })
+    .map_err(|e| e.to_string())?;
+    fs::write(p, body).map_err(|e| e.to_string())
+}
+
+fn ensure_consent(app: &AppHandle) -> bool {
+    if load_consent(app) {
+        return true;
+    }
+    let locs: Vec<String> = describe_patterns()
+        .into_iter()
+        .map(|x| format!("・{}：{}", x.label, x.path))
+        .collect();
+    let msg = format!(
+        "要允許編輯器搜尋並讀取《災難公關》的設定檔與 Steam 工作坊卡包嗎？\n\n\
+        搜尋與讀取不會修改或上傳任何檔案；工作坊卡包只會讀取。只有在你按下「儲存」並再次確認後，才會寫回設定檔。\n\n{}",
+        locs.join("\n")
+    );
+    let ok = app
+        .dialog()
+        .message(msg)
+        .title("讀取遊戲設定檔")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom("允許".into(), "不允許".into()))
+        .blocking_show();
+    if ok {
+        let _ = save_consent(app, true);
+    }
+    ok
+}
+
+fn read_settings_file_inner(file: &Path) -> Result<ReadSettingsResult, String> {
+    let meta = fs::metadata(file).map_err(|e| format!("無法讀取檔案資訊：{e}"))?;
+    if !meta.is_file() {
+        return Err("不是檔案".into());
+    }
+    if meta.len() > MAX_SETTINGS_BYTES {
+        return Err("檔案太大，不像是遊戲設定檔".into());
+    }
+    let text = fs::read_to_string(file).map_err(|e| format!("無法讀取檔案：{e}"))?;
+    let name = file
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "settings.json".into());
+    let mtime_ms = file_mtime_ms(file).unwrap_or(0.0);
+    Ok(ReadSettingsResult {
+        path: file.to_string_lossy().into_owned(),
+        name,
+        text,
+        mtime_ms,
+    })
+}
+
+fn store_workshop_items(state: &State<'_, AppState>, items: &[workshop::WorkshopItem]) {
+    if let Ok(mut map) = state.workshop_items.lock() {
+        map.clear();
+        for item in items {
+            map.insert(item.file_id.clone(), item.pack_path.clone());
+        }
+    }
+}
+
+fn scan_workshop_inner(app: &AppHandle, state: &State<'_, AppState>, include_auto: bool) -> WorkshopResult {
+    let mut dirs = if include_auto { find_workshop_dirs() } else { Vec::new() };
+    for chosen in load_chosen_workshop_dirs(app) {
+        let p = chosen.to_string_lossy().into_owned();
+        if !dirs.iter().any(|d| d.path == p) {
+            dirs.push(WorkshopDirInfo {
+                label: "自行選擇".into(),
+                path: p,
+            });
+        }
+    }
+    let items = read_workshop_dirs(&dirs);
+    store_workshop_items(state, &items);
+    WorkshopResult {
+        consent: include_auto,
+        dirs,
+        items,
+    }
+}
+
+fn current_platform() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    }
+}
+
+#[tauri::command]
+fn desktop_info(app: AppHandle) -> DesktopInfo {
+    let version = app.package_info().version.to_string();
+    let is_dev = cfg!(debug_assertions);
+    DesktopInfo {
+        platform: current_platform().into(),
+        version: version.clone(),
+        build: BuildInfo {
+            dev: is_dev,
+            version: if is_dev { None } else { Some(version.clone()) },
+            commit: None,
+            label: if is_dev { format!("{version}-dev") } else { version },
+            commit_url: None,
+        },
+        consent: load_consent(&app),
+        locations: describe_patterns(),
+    }
+}
+
+#[tauri::command]
+fn desktop_find(app: AppHandle, state: State<'_, AppState>) -> FindSettingsResult {
+    if !ensure_consent(&app) {
+        return FindSettingsResult {
+            consent: false,
+            files: Vec::new(),
+        };
+    }
+    let files = find_settings_files();
+    if let Ok(mut allowed) = state.allowed_files.lock() {
+        for f in &files {
+            allowed.insert(PathBuf::from(&f.path));
+        }
+    }
+    FindSettingsResult {
+        consent: true,
+        files,
+    }
+}
+
+#[tauri::command]
+fn desktop_read(state: State<'_, AppState>, file: String) -> Result<ReadSettingsResult, String> {
+    let path = PathBuf::from(&file);
+    let ok = state
+        .allowed_files
+        .lock()
+        .map(|set| set.contains(&path))
+        .unwrap_or(false);
+    if !ok {
+        return Err("只能讀取搜尋到或自行選擇的設定檔".into());
+    }
+    read_settings_file_inner(&path)
+}
+
+#[tauri::command]
+fn desktop_choose(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    default_path: Option<String>,
+) -> Result<Option<ReadSettingsResult>, String> {
+    let start_dir = default_path
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
+        .unwrap_or_else(default_dialog_dir);
+
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("選擇遊戲設定檔")
+        .set_directory(start_dir)
+        .add_filter("遊戲設定檔", &["json"])
+        .blocking_pick_file();
+
+    let Some(file_path) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    if let Ok(mut allowed) = state.allowed_files.lock() {
+        allowed.insert(file_path.clone());
+    }
+    read_settings_file_inner(&file_path).map(Some)
+}
+
+#[tauri::command]
+fn desktop_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file: String,
+    text: String,
+    expected_mtime_ms: Option<f64>,
+) -> Result<SavedFileResult, String> {
+    let path = PathBuf::from(&file);
+    if !path.is_absolute() || !file.to_lowercase().ends_with(".json") {
+        return Err("設定檔路徑不正確".into());
+    }
+
+    let cur_mtime = file_mtime_ms(&path);
+    let changed = match (cur_mtime, expected_mtime_ms) {
+        (Some(cur), Some(exp)) => (cur - exp).abs() > 1.0,
+        _ => false,
+    };
+
+    let bdir = backup_dir(&app)?;
+    let mut detail = format!("{file}\n\n");
+    if cur_mtime.is_none() {
+        detail.push_str("這個位置目前沒有檔案，將會建立新的設定檔。\n\n");
+    }
+    if changed {
+        detail.push_str("⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。\n\n");
+    }
+    detail.push_str("請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。");
+    if cur_mtime.is_some() {
+        detail.push_str(&format!("\n原本的檔案會先備份到：{}", bdir.display()));
+    }
+
+    let confirmed = app
+        .dialog()
+        .message(detail)
+        .title("儲存設定檔")
+        .kind(if changed { MessageDialogKind::Warning } else { MessageDialogKind::Info })
+        .buttons(MessageDialogButtons::OkCancelCustom("儲存".into(), "取消".into()))
+        .blocking_show();
+
+    if !confirmed {
+        return Ok(SavedFileResult {
+            saved: false,
+            path: String::new(),
+            name: String::new(),
+            mtime_ms: 0.0,
+            backup_path: None,
+        });
+    }
+
+    let res = write_settings_file(&path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
+    if let Ok(mut allowed) = state.allowed_files.lock() {
+        allowed.insert(path);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn desktop_save_as(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    default_path: Option<String>,
+) -> Result<SavedFileResult, String> {
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("另存設定檔")
+        .add_filter("遊戲設定檔", &["json"]);
+
+    if let Some(dp) = default_path {
+        let p = PathBuf::from(&dp);
+        if p.is_absolute() {
+            if let Some(parent) = p.parent() {
+                builder = builder.set_directory(parent);
+            }
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                builder = builder.set_file_name(name);
+            }
+        } else if !dp.is_empty() {
+            builder = builder.set_directory(default_dialog_dir()).set_file_name(&dp);
+        }
+    } else {
+        builder = builder
+            .set_directory(default_dialog_dir())
+            .set_file_name("settings.json");
+    }
+
+    let Some(file_path) = builder.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+        return Ok(SavedFileResult {
+            saved: false,
+            path: String::new(),
+            name: String::new(),
+            mtime_ms: 0.0,
+            backup_path: None,
+        });
+    };
+
+    let bdir = backup_dir(&app)?;
+    let res = write_settings_file(&file_path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
+    if let Ok(mut allowed) = state.allowed_files.lock() {
+        allowed.insert(file_path);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+fn desktop_workshop(app: AppHandle, state: State<'_, AppState>) -> WorkshopResult {
+    if !ensure_consent(&app) {
+        return scan_workshop_inner(&app, &state, false);
+    }
+    scan_workshop_inner(&app, &state, true)
+}
+
+#[tauri::command]
+fn desktop_workshop_choose(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<WorkshopResult>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("選擇 Steam 工作坊資料夾（workshop/content/2976890）")
+        .set_directory(default_dialog_dir())
+        .blocking_pick_folder();
+
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    if read_workshop_dir(&dir).is_empty() {
+        return Err("這個資料夾中找不到工作坊卡包（pack.json）".into());
+    }
+    let mut chosen = load_chosen_workshop_dirs(&app);
+    if !chosen.contains(&dir) {
+        chosen.push(dir);
+        save_chosen_workshop_dirs(&app, &chosen)?;
+    }
+    let include_auto = load_consent(&app);
+    Ok(Some(scan_workshop_inner(&app, &state, include_auto)))
+}
+
+#[tauri::command]
+fn desktop_workshop_reveal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_id: String,
+) -> Result<(), String> {
+    let target = state
+        .workshop_items
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&file_id).cloned());
+    if let Some(pack_path) = target {
+        app.opener()
+            .reveal_item_in_dir(&pack_path)
+            .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_reveal(app: AppHandle, file: String) -> Result<(), String> {
+    let path = PathBuf::from(&file);
+    if path.is_absolute() && file.to_lowercase().ends_with(".json") && path.exists() {
+        app.opener()
+            .reveal_item_in_dir(&path)
+            .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_revoke(app: AppHandle) -> Result<bool, String> {
+    save_consent(&app, false)?;
+    if let Ok(p) = workshop_dirs_path(&app) {
+        let _ = fs::remove_file(p);
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+async fn desktop_check_update(app: AppHandle) -> UpdateCheckResult {
+    let version = app.package_info().version.to_string();
+    if cfg!(debug_assertions) {
+        return UpdateCheckResult {
+            status: "dev".into(),
+            current: format!("{version}-dev"),
+            latest: None,
+            tag: None,
+            name: None,
+            url: None,
+            message: None,
+        };
+    }
+
+    let client = match reqwest::Client::builder()
+        .user_agent(format!("disasterpr-editor-tauri/{version}"))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return UpdateCheckResult {
+                status: "error".into(),
+                current: version,
+                latest: None,
+                tag: None,
+                name: None,
+                url: None,
+                message: Some(e.to_string()),
+            }
+        }
+    };
+
+    let resp = match client.get(GITHUB_RELEASES_API).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return UpdateCheckResult {
+                status: "error".into(),
+                current: version,
+                latest: None,
+                tag: None,
+                name: None,
+                url: None,
+                message: Some(e.to_string()),
+            }
+        }
+    };
+
+    let json: serde_json::Value = match resp.json().await {
+        Ok(j) => j,
+        Err(e) => {
+            return UpdateCheckResult {
+                status: "error".into(),
+                current: version,
+                latest: None,
+                tag: None,
+                name: None,
+                url: None,
+                message: Some(e.to_string()),
+            }
+        }
+    };
+
+    let tag = json.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let latest = tag.trim_start_matches('v').to_string();
+    let url = json.get("html_url").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let name = json.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+
+    let available = !latest.is_empty() && latest != version;
+    UpdateCheckResult {
+        status: if available { "available" } else { "latest" }.into(),
+        current: version,
+        latest: if latest.is_empty() { None } else { Some(latest) },
+        tag: if tag.is_empty() { None } else { Some(tag) },
+        name,
+        url,
+        message: None,
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            desktop_info,
+            desktop_find,
+            desktop_read,
+            desktop_choose,
+            desktop_save,
+            desktop_save_as,
+            desktop_workshop,
+            desktop_workshop_choose,
+            desktop_workshop_reveal,
+            desktop_reveal,
+            desktop_revoke,
+            desktop_check_update,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

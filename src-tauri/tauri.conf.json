@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "災難公關卡包編輯器",
+  "version": "0.1.0",
+  "identifier": "io.github.felix920506.disasterpr-editor",
+  "build": {
+    "beforeDevCommand": "node scripts/stage-web.mjs",
+    "beforeBuildCommand": "node scripts/stage-web.mjs",
+    "frontendDist": "../dist-web"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "災難公關卡包編輯器",
+        "width": 1280,
+        "height": 860,
+        "minWidth": 360,
+        "minHeight": 480,
+        "backgroundColor": "#286679",
+        "additionalBrowserArgs": "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-crash-reporter --disable-breakpad --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-translate --disable-default-apps --no-first-run --disable-features=msSmartScreenProtection,msEdgeTranslation,msEdgeShopping"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}
