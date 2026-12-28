@@ -41,8 +41,7 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows（Tauri 2，初始動態連結 `WebView2Loader.dll` 版） | ⚠️ 已在 Windows 開啟並於工作管理員觀察行程；未逐項實測所有功能 |
-| Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 尚未在 Windows 實機測試 |
+| Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 正在 Windows 實機測試 未實際使用所有功能 |
 | macOS／Linux（Tauri 2） | ⚠️ 尚未建置或測試 |
 
 上游專案問題可回報至 [felix920506/disasterpr-editor/issues](https://github.com/felix920506/disasterpr-editor/issues)；本 Tauri 版本的問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)。
