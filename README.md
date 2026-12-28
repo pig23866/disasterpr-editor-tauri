@@ -4,7 +4,7 @@
 
 > [!TIP]
 > 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 桌面版**（Windows NSIS 安裝檔 3.5 MB／單檔免安裝版 12 MB）。
-> 下載位置、與原版（Electron）的差異、本版調整項目與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases v0.1.0](https://github.com/pig23866/disasterpr-editor-tauri/releases/tag/v0.1.0)**。
+> 下載位置、與原版（Electron）的差異、本版調整項目與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)**。
 
 在瀏覽器或桌面視窗中編輯《災難公關》遊戲的自訂卡包。
 
@@ -42,7 +42,7 @@
 | 平台／版本 | 狀態 |
 | --- | --- |
 | Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 正在 Windows 實機測試 未實際使用所有功能 |
-| Windows（GitHub Actions `windows-latest` MSVC 原生編譯） | ⚠️ 已建立 workflow，尚未實際觸發建置與測試 |
+| Windows（GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯通過（尚未完整測試所有功能） |
 | macOS／Linux（Tauri 2） | ⚠️ 尚未建置或測試 |
 
 上游專案問題可回報至 [felix920506/disasterpr-editor/issues](https://github.com/felix920506/disasterpr-editor/issues)；本 Tauri 版本的問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)。
@@ -108,7 +108,7 @@
 - 寫入時先檢查內容是否為有效 JSON 且含 `deckShelfData` 欄位，再寫入暫存檔（`.tmp`）後取代原檔。
 - **工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意。從 Steam 的 `libraryfolders.vdf` 找出遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。找不到時可按「自行選擇資料夾…」（記於 `app_data_dir/workshop-dirs.json`）。工作坊卡包僅供讀取，可複製到「我的卡包」。
 - **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
-- **檢查更新**（`src-tauri/src/lib.rs`）：查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.0`）。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.1`）。
 
 `src-tauri/src/gamepaths.rs` 搜尋設定檔的位置：
 
