@@ -14,8 +14,9 @@
 
 > **環境與限制**
 > - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**。
-> - 本版以 Linux `x86_64-pc-windows-gnu`（`mingw-w64` + `nsis`）交叉編譯，未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
-> - **實機測試狀態**：最初的動態連結 `WebView2Loader.dll` 版本已在 Windows 開啟並於工作管理員觀察行程；後續加入 `additionalBrowserArgs`、去背圖示與內嵌 `WebView2Loader.dll` 的單檔版本尚未在 Windows 實機驗證。
+> - 本儲存庫目前透過 GitHub Actions [`.github/workflows/build.yml`](.github/workflows/build.yml) 以 **`windows-latest` 原生 MSVC** 編譯（由 `webview2-com-sys` 預設靜態連結 `WebView2LoaderStatic.lib`，無需另外附帶或釋放 `WebView2Loader.dll`）。
+> - 已發布的 `v0.1.0` 為先前使用 Linux `x86_64-pc-windows-gnu`（`mingw-w64` + `nsis`）交叉編譯的版本；未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
+> - **實機測試狀態**：最初的動態連結 `WebView2Loader.dll` 版本已在 Windows 開啟並於工作管理員觀察行程；後續加入 `additionalBrowserArgs`、去背圖示與內嵌 `WebView2Loader.dll` 的單檔版本尚未在 Windows 完整測試所有功能，`windows-latest`（MSVC）Actions 建置亦尚未在 GitHub 上實際觸發驗證。
 
 ## 與原版（Electron）的差異
 
@@ -31,7 +32,9 @@
 ## 本版調整內容
 
 1. **去背圓角圖示**：移除原 `build/icon.png` 四角不透明白色背景並對圓角邊緣去白邊，存為 `build/icon.png`（及 `build/icon-transparent.png`，皆為 1024×1024 RGBA），再由 `tauri-cli icon` 產生 `src-tauri/icons/` 內各尺寸圖示與 `icon.ico`。
-2. **單檔內嵌 `WebView2Loader.dll`**：透過 `src-tauri/vendor/webview2_loader_shim.c` 與 `src-tauri/build.rs`（僅在 `target_os = "windows"` 且 `target_env = "gnu"` 時啟用），以 `.incbin` 將 `src-tauri/vendor/WebView2Loader.dll`（158 KB）內嵌進執行檔。程式首次呼叫 WebView2 函式時，會將 DLL 釋放至 `%LOCALAPPDATA%\io.github.felix920506.disasterpr-editor\WebView2Loader.dll`（失敗則退回 `%TEMP%\disasterpr-editor-WebView2Loader.dll`）並以 `LoadLibraryW` 載入；已存在且檔案大小相同時不重複寫入。已以 `x86_64-w64-mingw32-objdump -p` 確認執行檔無 `WebView2Loader.dll` 匯入項。
+2. **單檔免安裝與 `WebView2Loader` 連結方式**：
+   - **`windows-latest`（MSVC，目前 CI 預設）**：由 `webview2-com-sys` 預設靜態連結 `WebView2LoaderStatic.lib`，直接產生無外部 DLL 依賴的單檔執行檔。
+   - **`x86_64-pc-windows-gnu`（`v0.1.0` 交叉編譯相容層）**：透過 `src-tauri/vendor/webview2_loader_shim.c` 與 `src-tauri/build.rs`（僅在 `target_os = "windows"` 且 `target_env = "gnu"` 時啟用），以 `.incbin` 將 `src-tauri/vendor/WebView2Loader.dll`（158 KB）內嵌進執行檔。程式首次呼叫 WebView2 函式時，會將 DLL 釋放至 `%LOCALAPPDATA%\io.github.felix920506.disasterpr-editor\WebView2Loader.dll`（失敗則退回 `%TEMP%\disasterpr-editor-WebView2Loader.dll`）並以 `LoadLibraryW` 載入；已存在且檔案大小相同時不重複寫入。已以 `x86_64-w64-mingw32-objdump -p` 確認 GNU 版執行檔無 `WebView2Loader.dll` 匯入項。
 3. **WebView2 啟動參數**：在 `src-tauri/tauri.conf.json` 的 `additionalBrowserArgs` 加入 `--disable-gpu --disable-gpu-compositing --disable-software-rasterizer --disable-crash-reporter --disable-breakpad --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-translate --disable-default-apps --no-first-run --disable-features=msSmartScreenProtection,msEdgeTranslation,msEdgeShopping`。實際節省多少記憶體尚未在 Windows 實測。
 4. **Rust 建置設定**：`src-tauri/Cargo.toml` 將 `crate-type` 由 `["staticlib", "cdylib", "rlib"]` 改為 `["rlib"]`。
 
@@ -49,7 +52,23 @@
 
 ## 自行建置
 
-### Linux 交叉編譯 Windows（`x86_64-pc-windows-gnu`，本版建置方式）
+### GitHub Actions 自動編譯（Windows 原生 MSVC，目前預設）
+
+本儲存庫已內建 [`.github/workflows/build.yml`](.github/workflows/build.yml)，會在 `windows-latest` 上使用 Node.js 22 與 Rust stable 原生編譯（MSVC）：
+
+- **觸發條件**：推送或 PR 到 `main`／`master`、推送 `v*` 標籤，或於 GitHub **Actions → Build Tauri (Windows) → Run workflow** 手動執行。
+- **建置產物**：自動上傳 `src-tauri/target/release/bundle/nsis/*.exe`（NSIS 安裝檔）與 `src-tauri/target/release/disasterpr-editor-tauri.exe`（單檔執行檔，已由 `webview2-com-sys` 靜態連結 `WebView2LoaderStatic.lib`）作為 Artifacts；若由 `v*` 標籤觸發，會自動建立 GitHub Release 並附加這兩個檔案。
+
+### Windows 原生（MSVC，本地建置）
+
+```sh
+npx @tauri-apps/cli@2 dev
+npx @tauri-apps/cli@2 build --bundles nsis
+```
+
+*(註：Windows 原生 MSVC 建置尚未在本地環境實測。)*
+
+### Linux 交叉編譯 Windows（`x86_64-pc-windows-gnu`，舊版／`v0.1.0` 方式）
 
 需先安裝 `gcc-mingw-w64-x86-64-win32`、`g++-mingw-w64-x86-64-win32`、`nsis`，並執行 `rustup target add x86_64-pc-windows-gnu`：
 
@@ -62,20 +81,11 @@ WINDRES=x86_64-w64-mingw32-windres \
 npx -y @tauri-apps/cli@2 build --target x86_64-pc-windows-gnu --bundles nsis
 ```
 
-若建置環境記憶體較小（本次建置環境為 2.9 GiB RAM，啟用完整 LTO 連結時曾發生 OOM），可加上：
+若建置環境記憶體較小（`v0.1.0` 建置環境為 2.9 GiB RAM，啟用完整 LTO 連結時曾發生 OOM），可加上：
 
 ```sh
 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 ```
-
-### Windows 原生（MSVC）
-
-```sh
-npx @tauri-apps/cli@2 dev
-npx @tauri-apps/cli@2 build
-```
-
-*(註：Windows 原生 MSVC 建置未在本次環境實測。)*
 
 ## 其他說明
 

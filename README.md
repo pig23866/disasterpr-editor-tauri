@@ -42,6 +42,7 @@
 | 平台／版本 | 狀態 |
 | --- | --- |
 | Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 正在 Windows 實機測試 未實際使用所有功能 |
+| Windows（GitHub Actions `windows-latest` MSVC 原生編譯） | ⚠️ 已建立 workflow，尚未實際觸發建置與測試 |
 | macOS／Linux（Tauri 2） | ⚠️ 尚未建置或測試 |
 
 上游專案問題可回報至 [felix920506/disasterpr-editor/issues](https://github.com/felix920506/disasterpr-editor/issues)；本 Tauri 版本的問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)。
@@ -157,12 +158,13 @@ scripts/after-pack.mjs              保留自上游的 Electron 打包腳本（�
 scripts/build-version.mjs           保留自上游的版本號腳本（本版不使用）
 build/icon.png                      去背後的 1024×1024 圖示
 build/icon-transparent.png          與 build/icon.png 相同的去背圖示
+.github/workflows/build.yml        GitHub Actions Windows 原生 MSVC 編譯與發布流程
 src-tauri/Cargo.toml                Rust 相依與建置設定
 src-tauri/tauri.conf.json           Tauri 2 視窗、圖示與打包設定（含 additionalBrowserArgs）
-src-tauri/build.rs                  windows + gnu 下將 WebView2Loader.dll 內嵌為靜態庫
+src-tauri/build.rs                  僅於 windows + gnu 交叉編譯時內嵌 WebView2Loader.dll（MSVC 自動略過）
 src-tauri/capabilities/default.json Tauri 權限設定
 src-tauri/icons/                    各平台圖示（由 tauri-cli icon 產生）
-src-tauri/vendor/                   官方 WebView2Loader.dll 與純 kernel32 轉發層 C 檔
+src-tauri/vendor/                   供 windows + gnu 交叉編譯使用的官方 WebView2Loader.dll 與轉發層 C 檔
 src-tauri/src/main.rs               程式進入點
 src-tauri/src/lib.rs                Tauri commands（12 個 window.desktop API）
 src-tauri/src/gamepaths.rs          設定檔路徑搜尋
@@ -244,4 +246,4 @@ ES Module 無法從 `file://` 載入，本地瀏覽前端請用伺服器開啟�
 npm start          # 等同 python3 -m http.server 8000，然後開啟 http://localhost:8000
 ```
 
-`package.json` 保留自上游專案，其中的 `npm test`、`npm run desktop`、`npm run dist` 依賴的 `tests/` 與 `desktop/` 目錄未包含在此儲存庫中。Tauri 2 桌面版的建置方式請見 **[README-TAURI.md](README-TAURI.md)**。
+`package.json` 保留自上游專案，其中的 `npm test`、`npm run desktop`、`npm run dist` 依賴的 `tests/` 與 `desktop/` 目錄未包含在此儲存庫中。Tauri 2 桌面版的建置方式（含 GitHub Actions `windows-latest` MSVC 自動編譯 [`.github/workflows/build.yml`](.github/workflows/build.yml)）請見 **[README-TAURI.md](README-TAURI.md)**。
