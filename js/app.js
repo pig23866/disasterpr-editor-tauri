@@ -3123,7 +3123,7 @@ async function showDevNotice() {
     : [];
   $('dev-notice-text').replaceChildren(
     '你正在使用開發版本', ...commit, '，可能不穩定。正式版本請到 ',
-    el('a', { href: 'https://github.com/felix920506/disasterpr-editor/releases/latest', target: '_blank', rel: 'noopener', textContent: 'GitHub Releases' }),
+    el('a', { href: 'https://github.com/pig23866/disasterpr-editor-tauri/releases/latest', target: '_blank', rel: 'noopener', textContent: 'GitHub Releases' }),
     ' 下載。');
   $('dev-notice').hidden = false;
 }

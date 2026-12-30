@@ -4,7 +4,7 @@
  * 只會向 GitHub API 查詢最新發布的版本號，不會傳送任何使用者資料，也不會自動下載或安裝。
  */
 
-export const REPO = 'felix920506/disasterpr-editor';
+export const REPO = 'pig23866/disasterpr-editor-tauri';
 export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 

@@ -7,9 +7,9 @@
 
 ## 下載（Windows x64）
 
-前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.2`，由 GitHub Actions `windows-latest` MSVC 編譯）：
+前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.3`，由 GitHub Actions `windows-latest` MSVC 編譯）：
 
-- **`disasterpr-editor-tauri_0.1.2_x64-setup.exe`**：Windows NSIS 安裝程式
+- **`disasterpr-editor-tauri_0.1.3_x64-setup.exe`**：Windows NSIS 安裝程式
 - **`disasterpr-editor-tauri.exe`**：單檔免安裝版（MSVC 靜態連結 `WebView2LoaderStatic.lib`）
 
 > **環境與限制**
@@ -48,7 +48,7 @@
 - **路徑掃描範圍（僅限目前 `src-tauri/src/` 實作）**：
   - 設定檔（`gamepaths.rs`）：Windows 掃描 `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json`；macOS 掃描原生路徑與 CrossOver Bottles；Linux 僅掃描 `$XDG_CONFIG_HOME/unity3d/TamaniDamani/DisasterPRPlus/settings.json`（不含 Proton／Wine）。
   - Steam 工作坊（`workshop.rs`）：Windows 透過 `reg query`（加上 `CREATE_NO_WINDOW`）及預設 Steam 路徑讀取 `libraryfolders.vdf`；非 Windows 僅檢查 `~/.local/share/Steam`、`~/.steam/steam`、`~/Library/Application Support/Steam`（不含 `dosdevices` 對應、Flatpak 或 Snap 路徑）。
-- **檢查更新（`lib.rs`）**：目前查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.2`）。
+- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.3`）。
 
 ## 自行建置
 

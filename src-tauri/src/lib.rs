@@ -16,7 +16,7 @@ use settingsfile::{write_settings_file, SavedFileResult, DEFAULT_KEEP_BACKUPS};
 use workshop::{find_workshop_dirs, read_workshop_dir, read_workshop_dirs, WorkshopDirInfo, WorkshopResult};
 
 const MAX_SETTINGS_BYTES: u64 = 32 * 1024 * 1024;
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest";
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest";
 
 #[derive(Default)]
 struct AppState {
