@@ -3023,17 +3023,16 @@ function saveSettingsToDisk(saveAs) {
   desktopSave(text, { saveAs });
 }
 
-/** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
+/** 網頁版在 Windows 電腦上開啟時判斷為桌面用戶（目前桌面版僅提供 Windows） */
 function isDesktopBrowser() {
   const uaData = navigator.userAgentData;
-  if (uaData?.platform) return !uaData.mobile && ['Windows', 'macOS', 'Linux'].includes(uaData.platform);
+  if (uaData?.platform) return !uaData.mobile && uaData.platform === 'Windows';
   const ua = navigator.userAgent;
   if (/Android|iPhone|iPad|iPod|Mobile|Tablet|CrOS/i.test(ua)) return false;
-  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return false;
-  return /Windows|Macintosh|Linux/.test(ua);
+  return /Windows/.test(ua);
 }
 
-/** 網頁版：提示電腦使用者有桌面版 */
+/** 網頁版：提示 Windows 電腦使用者有桌面版 */
 function initDesktopHint() {
   if (desktop || storage.getItem(STORAGE_DESKTOP_HINT) || !isDesktopBrowser()) return;
   $('desktop-hint').hidden = false;
@@ -3478,8 +3477,8 @@ const ONBOARDING_STEPS = [
   },
   {
     icon: '🖥️',
-    title: '多卡包比較、復原歷史與桌面版整合',
-    desc: '左側支援多卡包合併、Diff 差異比較與 100 步復原／重做；桌面版更能直接讀取與備份本機遊戲 settings.json 及瀏覽 Steam 工作坊卡包！',
+    title: '多卡包比較、復原歷史與 Windows 桌面版整合',
+    desc: '左側支援多卡包合併、Diff 差異比較與 100 步復原／重做；Windows 桌面版更能直接讀取與備份本機遊戲 settings.json 及瀏覽 Steam 工作坊卡包！',
   },
 ];
 
