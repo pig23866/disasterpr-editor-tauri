@@ -113,7 +113,7 @@
 - 寫入時先檢查內容是否為有效 JSON 且含 `deckShelfData` 欄位，再寫入暫存檔（`.tmp`）後取代原檔。
 - **工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意。從 Steam 的 `libraryfolders.vdf` 找出遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。找不到時可按「自行選擇資料夾…」（記於 `app_data_dir/workshop-dirs.json`）。工作坊卡包僅供讀取，可複製到「我的卡包」。
 - **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
-- **檢查更新**（`src-tauri/src/lib.rs`）：查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.1`）。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢上游 `https://api.github.com/repos/felix920506/disasterpr-editor/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.2`）。
 
 `src-tauri/src/gamepaths.rs` 搜尋設定檔的位置：
 
