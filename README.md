@@ -3,9 +3,9 @@
 # 災難公關卡包編輯器（Tauri 2 + WebView2 桌面版）
 
 > [!TIP]
-> 🌐 **網頁版（免安裝，開啟即用）**：**[https://pig23866.github.io/disasterpr-editor-tauri/](https://pig23866.github.io/disasterpr-editor-tauri/)**
+> 🌐 **網頁版（免安裝，開啟即用）**：**[https://pig23866.github.io/disasterpr-editor-tauri/](https://pig23866.github.io/disasterpr-editor-tauri/)**（支援任何現代瀏覽器）
 >
-> 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 桌面版**（Windows NSIS 安裝檔 3.5 MB／單檔免安裝版 12 MB）。
+> 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 桌面版**，目前桌面版僅提供 **Windows x64**（NSIS 安裝檔約 1.9 MB／單檔免安裝版約 4.75 MB）。
 > 下載位置、與原版（Electron）的差異、本版調整項目與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)**。
 
 在瀏覽器或桌面視窗中編輯《災難公關》遊戲的自訂卡包。
@@ -37,10 +37,11 @@
 | 將外部題庫併入目前卡包並自動去重＋顯示重複明細報告 | ✅ 支援 |
 | Local Storage 儲存空間用量進度條與新手教學導覽 | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
+| GitHub Pages 網頁版（免安裝） | ✅ 支援（`main`／`master` 推送自動部署） |
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
-| 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（路徑依平台有所不同，見下方說明） |
-| 桌面版：直接儲存回設定檔或另存新檔（覆寫前自動備份） | ✅ 支援 |
-| 桌面版：讀取 Steam 工作坊訂閱的卡包並顯示啟用狀態 | ✅ 支援（只讀，可複製到我的卡包） |
+| Windows 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援 |
+| Windows 桌面版：直接儲存回設定檔或另存新檔（覆寫前自動備份） | ✅ 支援 |
+| Windows 桌面版：讀取 Steam 工作坊訂閱的卡包並顯示啟用狀態 | ✅ 支援（只讀，可複製到我的卡包） |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
@@ -48,15 +49,16 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows（Tauri 2，`v0.1.0` 內嵌 DLL 單檔 + `additionalBrowserArgs` 版） | ⚠️ 正在 Windows 實機測試 未實際使用所有功能 |
-| Windows（GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯通過（尚未完整測試所有功能） |
-| macOS／Linux（Tauri 2） | ⚠️ 尚未建置或測試 |
+| Windows x64（Tauri 2 `v0.1.4`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
+| 網頁版（GitHub Pages，`dist-web/`） | ✅ 已部署並驗證可開啟 |
+| macOS／Linux（桌面版） | ⛔ 目前僅提供 Windows 桌面版（未提供其他平台建置） |
 
 上游專案問題可回報至 [felix920506/disasterpr-editor/issues](https://github.com/felix920506/disasterpr-editor/issues)；本 Tauri 版本的問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)。
 
 ## 卡包規則
 
 - **答案**：一個字串，不能是空的，也不能只有空格。
+  - 支援 `<#RRGGBB>文字內容` 顏色標籤（例如 `<#FF5500>火焰答案`），標籤後不能沒有文字或只有空格。
 - **題目**：`第一段文字 ＿＿ 第二段文字 ＿＿ 第三段文字`，對應 JSON 中的 `segmentA`、`segmentB`、`segmentC`。
   - 第三段文字可以留空；留空時遊戲只會顯示 1 個填答處（`第一段文字 ＿＿ 第二段文字`）。
   - 因此無法表示「第二個填答處後面沒有文字」的題目，例如 `關於＿＿和＿＿`。
@@ -66,10 +68,15 @@
 
 ## 使用方式
 
-1. 在遊戲中匯出卡包（會複製到剪貼簿），在編輯器按「匯入卡包」貼上。也可以開啟檔案或直接把檔案拖進頁面；一次選多個檔案時，每個檔案各自成為一個卡包。匯入的卡包一律新增到「我的卡包」列表，不會覆蓋現有卡包。
-2. 編輯題目與答案。可使用「批次新增」一次貼上多行：
-   - 答案：每行一個。
-   - 題目：每行一個，用 `___`（3 個以上的半形或全形底線）表示填答處，例如 `今天的___要感謝___。`、`___是誰的錯？`。
+1. 在遊戲中匯出卡包（會複製到剪貼簿），在編輯器按「匯入卡包」貼上。也可以開啟檔案或直接把檔案拖進頁面；匯入對話框提供兩種方式：
+   - **新增為獨立卡包**（預設）：一次選多個檔案時，每個檔案各自成為一個卡包，不會覆蓋現有卡包。
+   - **併入目前卡包**：將單檔／多檔或貼上的 JSON 自動去重併入目前卡包，並在偵測到重複時彈出「匯入完成報告」列出重複明細。
+2. 編輯題目與答案：
+   - **題目輸入模式**：可切換「三段式輸入」或「智慧單欄輸入」（使用 `OO`、`〇〇`、`{}`、`[]`、`__`、`___` 代表填答處，提供即時預覽並避免誤切 `Google`、`BOOK` 等英文單字）。
+   - **答案顏色標籤**：新增列與既有答案列皆附帶 `<#RRGGBB>` 顏色選擇器與清除按鈕，支援即時彩色卡片預覽、重複檢查與字數過長提醒（建議不超過 50 字）。
+   - **批次新增**：一次貼上多行；答案每行一個（支援 `<#RRGGBB>` 語法），題目每行一個並支援 `___`、`__`、`OO`、`〇〇`、`{}`、`[]` 作為填答處（例如 `今天的___要感謝___。`、`開拓者的每日任務竟然是 {} 和 {}。`）。
+   - **批量管理與清空**：可切換「批量管理」勾選多筆或全選篩選結果後一鍵刪除，或在卡包資訊區按「清空內容」清除全部題目與答案（皆可復原）。
+   - **分頁瀏覽**：大型卡包支援每頁 `50`／`200`／`全部` 切換。
 3. 在左側「我的卡包」列表切換要編輯的卡包，可新增、複製、刪除（刪除後可在提示中按「復原」）。
    - **合併**：按列表上方的「合併」，勾選兩個以上的卡包，會建立一個新卡包並剔除重複的題目與答案（比對時忽略前後空白）。可選擇合併後刪除原卡包。
    - **複製卡包**：以目前卡包的內容建立一個新卡包。
@@ -84,10 +91,17 @@
    - 在同一個欄位連續打字會合併為一步；復原時會自動切換到被修改的卡包。
    - 游標在新增欄、搜尋欄或對話框中時，快速鍵維持瀏覽器原本的文字復原。
    - 變更歷史只存在目前的分頁（最多 100 步），重新整理、關閉頁面或其他分頁同步修改後會清除。設定檔欄位的對應不在變更歷史中。
-5. 按「匯出此卡包」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
+5. 按「匯出此卡包」，支援三種匯出模式：
+   - **單一卡包 JSON**：選擇新版（`\uXXXX`）或舊版（原始字元）格式後複製到剪貼簿，或下載 `.json`／`.txt`。超過單包上限時會提示建議改用自動分包。
+   - **自動分包**（上限 `600` 答案／`400` 題目）：自動拆分為編號卡包（`_01`、`_02`…），支援逐包複製到剪貼簿或批次下載全部分包（`.txt`／`.json`）。
+   - **HTML 預覽網頁**：輸出含 `<#RRGGBB>` 色彩渲染與即時搜尋功能的獨立 `.html` 瀏覽檔案。
 6. 按「匯出多個卡包」，勾選要匯出的卡包（依列表順序），再選擇匯出方式：
    - **合併成一個卡包**：剔除重複的題目與答案後輸出單一卡包，可複製到剪貼簿或下載。不會在「我的卡包」新增卡包。
    - **放入遊戲設定檔**：需要先開啟 `settings.json`（可直接在對話框中開啟）。可選擇「依序放入欄位 1 起，其餘欄位清空」或「只放入空欄位，保留現有欄位」，並決定是否啟用放入的欄位。對話框會預覽每個欄位的結果；欄位不夠時會提示，不會輸出。下載或複製時，新的欄位對應會一併套用到「遊戲設定檔」。
+7. **填空派對：單人試玩模式**：點擊頂部「▶ 開始試玩」，系統會以目前卡包隨機抽取題目與 11 張手牌，並支援在試玩畫面中即時切換卡包。
+   - 支援「更換題目」、「重抽手牌」、點擊已填入空格退回手牌，回合進度會暫存於 `sessionStorage`。
+   - 提交後自動寫入各卡包的「歷史紀錄」，可隨時透過原生 Canvas 2D 匯出高解析度 `.jpg` 造句分享圖片。
+8. **儲存空間用量與新手教學**：左側欄下方顯示瀏覽器 Local Storage 使用量進度條（依使用率自動切換綠／黃／紅警示）；頂部「? 教學」可隨時重新開啟 5 步驟互動導覽（首次全新開啟時自動顯示）。
 
 ### 遊戲設定檔
 
@@ -102,7 +116,9 @@
 - 欄位數量維持原檔的數量；圖片卡包欄位（`imageDeckShelfData`）原樣保留。
 - 若欄位對應的卡包已從列表刪除，下載時該欄位保留設定檔原本的內容。
 
-### 桌面版（Tauri 2）
+### Windows 桌面版（Tauri 2）
+
+目前桌面版僅發布 **Windows x64** 執行檔（原始碼中 `gamepaths.rs` 與 `workshop.rs` 保留跨平台路徑掃描邏輯）；介面亦已移除上游專案的「回報問題」按鈕。
 
 本版透過 `js/tauri-shim.js` 將 `window.desktop` 轉接至 Rust 後端（`src-tauri/src/`）：
 
@@ -138,7 +154,7 @@
 
 ### 儲存
 
-所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
+所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`，各卡包的試玩歷史紀錄為 `disasterpr-editor:play-history:<id>`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存空間使用量進度條與儲存狀態。
 
 - 資料只存在目前這個環境的儲存空間，不會上傳；清除資料、換瀏覽器或裝置就看不到，重要的卡包請匯出備份。
 - 同時開多個分頁時，任一分頁的修改會同步到其他分頁。
@@ -157,7 +173,7 @@ js/game.js                          填空派對試玩邏輯、歷史紀錄、�
 js/library.js                       多卡包管理與儲存（不依賴 DOM）
 js/settings.js                      遊戲設定檔的解析與輸出（不依賴 DOM）
 js/workshop.js                      工作坊卡包（pack.json）轉換為一般卡包（不依賴 DOM）
-js/update.js                        前端更新檢查輔助模組（保留自上游）
+js/update.js                        前端更新檢查輔助模組（指向 pig23866/disasterpr-editor-tauri）
 js/history.js                       變更歷史
 js/tauri-shim.js                    Tauri 2 前端橋接層（提供 window.desktop）
 js/app.js                           編輯器介面
@@ -166,7 +182,8 @@ scripts/after-pack.mjs              保留自上游的 Electron 打包腳本（�
 scripts/build-version.mjs           保留自上游的版本號腳本（本版不使用）
 build/icon.png                      去背後的 1024×1024 圖示
 build/icon-transparent.png          與 build/icon.png 相同的去背圖示
-.github/workflows/build.yml        GitHub Actions Windows 原生 MSVC 編譯與發布流程
+.github/workflows/build.yml         GitHub Actions Windows 原生 MSVC 編譯與發布流程
+.github/workflows/pages.yml         GitHub Pages 網頁版自動部署流程
 src-tauri/Cargo.toml                Rust 相依與建置設定
 src-tauri/tauri.conf.json           Tauri 2 視窗、圖示與打包設定（含 additionalBrowserArgs）
 src-tauri/build.rs                  僅於 windows + gnu 交叉編譯時內嵌 WebView2Loader.dll（MSVC 自動略過）
@@ -215,6 +232,17 @@ const legacy = serializePack(pack, { style: 'raw' }); // 舊版樣式
 | `mergePacks(packs, { label })` | 合併多個卡包為新卡包並剔除重複項目，回傳 `{ pack, stats }` |
 | `addItemsToPack(target, { answers, questions })` | 將項目加入卡包，預設略過已存在的項目 |
 | `answerKey(a)` / `questionKey(q)` / `dedupe(items, keyOf)` | 重複判斷（忽略前後空白） |
+| `parseColoredText(raw)` / `formatColoredText(raw, color)` | 解析或套用／移除答案開頭的 `<#RRGGBB>` 顏色標籤 |
+| `parseSmartQuestionText(line)` / `parseSmartQuestionLines(text)` | 智慧解析題目填答處（支援 `OO`、`〇〇`、`{}`、`[]`、`__`、`___`，避開英文單字內部） |
+| `importItemsWithReport(target, sources)` | 將一或多個來源併入目標卡包、自動去重並回傳新增與重複明細 |
+| `splitPack(pack, options)` | 依 `MAX_ANSWERS_PER_PACK`（`600`）／`MAX_QUESTIONS_PER_PACK`（`400`）自動拆分為編號卡包 |
+| `packToHtmlPreview(pack)` | 輸出含色彩渲染與即時搜尋功能的獨立 HTML 卡牌庫預覽網頁 |
+
+## 試玩與輔助模組 `js/game.js`
+
+提供單人試玩「填空派對」的回合邏輯（不依賴 DOM，可在 Node.js 測試）、遊玩歷史存取、Local Storage 用量計算，以及瀏覽器端 Canvas 2D 造句圖片匯出。
+
+主要 API：`createRoundState`、`selectHandAnswer`、`removeSlotAnswer`、`refreshRoundQuestion`、`redrawRoundHand`、`canSubmitRound`、`submitRound`、`loadPlayHistory`／`savePlayHistory`、`loadPlaySession`／`savePlaySession`、`measureStorageUsage`、`renderRecordToDataUrl`。
 
 ## 卡包庫模組 `js/library.js`
 
