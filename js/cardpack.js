@@ -474,6 +474,36 @@ export function isBlank(s) {
   return typeof s !== 'string' || s.trim().length === 0;
 }
 
+export const COLOR_TAG_RE = /^<#([0-9A-Fa-f]{6})>(.*)$/s;
+
+/**
+ * 解析答案中的開頭顏色標籤（例如 `<#FF5500>答案文字`）。
+ * @param {string} rawText
+ * @returns {{color: string|null, text: string}}
+ */
+export function parseColoredText(rawText) {
+  const str = String(rawText ?? '');
+  const match = str.match(COLOR_TAG_RE);
+  if (match) {
+    return { color: `#${match[1].toUpperCase()}`, text: match[2] };
+  }
+  return { color: null, text: str };
+}
+
+/**
+ * 為文字加上或移除 `<#RRGGBB>` 顏色標籤。
+ * @param {string} rawText 原始文字（若已有顏色標籤會先拆開再替換）
+ * @param {string|null} color `#RRGGBB` 或 null（移除顏色）
+ * @returns {string}
+ */
+export function formatColoredText(rawText, color) {
+  const { text } = parseColoredText(rawText);
+  if (!color) return text;
+  const cleaned = String(color).trim().replace(/^#/, '');
+  if (!/^[0-9A-Fa-f]{6}$/.test(cleaned)) return text;
+  return `<#${cleaned.toUpperCase()}>${text}`;
+}
+
 /**
  * 驗證單一答案。
  * @returns {string[]} 錯誤訊息（空陣列表示通過）
@@ -482,6 +512,11 @@ export function validateAnswer(answer) {
   if (typeof answer !== 'string') return ['答案必須是字串'];
   if (answer.length === 0) return ['答案不能是空的'];
   if (isWhitespaceOnly(answer)) return ['答案不能只有空格'];
+  const parsed = parseColoredText(answer);
+  if (parsed.color !== null) {
+    if (parsed.text.length === 0) return ['答案在顏色標籤後不能沒有文字'];
+    if (isWhitespaceOnly(parsed.text)) return ['答案在顏色標籤後不能只有空格'];
+  }
   return [];
 }
 
@@ -975,6 +1010,53 @@ export function parseQuestionLines(text) {
   return { questions, errors };
 }
 
+/** 智慧題目輸入支援的填答處標記：___、__、OO（獨立於英文字母外）、〇〇、{}、[]（含全形） */
+export const SMART_BLANK_RE = /(?:(?<![A-Za-z])OO(?![A-Za-z])|〇〇|\{\}|｛｝|\[\]|［］|[_＿]{2,})/;
+
+/**
+ * 將智慧單欄輸入的一行文字解析為題目。
+ * 支援 ___、__、OO、〇〇、{}、[]（含全形）作為填答處標記。
+ * @param {string} line
+ * @returns {{segmentA: string, segmentB: string, segmentC: string}}
+ * @throws {CardPackError}
+ */
+export function parseSmartQuestionText(line) {
+  const parts = String(line).split(SMART_BLANK_RE);
+  if (parts.length < 2 || parts.length > 3) {
+    throw new CardPackError('題目必須包含 1 或 2 個填答處（可用 ___、__、OO、{} 或 [] 表示）');
+  }
+  if (parts.length === 3 && parts[2].trim() === '') {
+    throw new CardPackError('第二個填答處後面必須有文字（例如加上句號「。」；第三段文字留空時，遊戲只會顯示 1 個填答處）');
+  }
+  const normalized = parts.map((p) => (isWhitespaceOnly(p) ? '' : p));
+  const q = createQuestion(normalized);
+  if (SEGMENT_KEYS.every((k) => q[k] === '')) {
+    throw new CardPackError('題目不能完全沒有文字');
+  }
+  return q;
+}
+
+/**
+ * 將多行題目文字以智慧標記規則解析（支援 ___、__、OO、〇〇、{}、[]）。
+ * @param {string} text
+ * @returns {{questions: object[], errors: {line: number, text: string, message: string}[]}}
+ */
+export function parseSmartQuestionLines(text) {
+  const questions = [];
+  const errors = [];
+  String(text)
+    .split(/\r?\n/)
+    .forEach((l, i) => {
+      if (!l.trim()) return;
+      try {
+        questions.push(parseSmartQuestionText(l));
+      } catch (err) {
+        errors.push({ line: i + 1, text: l, message: err.message });
+      }
+    });
+  return { questions, errors };
+}
+
 /** 將 Unix 秒轉為 Date */
 export function timestampToDate(ts) {
   return new Date(ts * 1000);
@@ -988,4 +1070,217 @@ export function packStats(pack) {
     imageAnswers: pack.imageAnswers?.length ?? 0,
     imageQuestions: pack.imageQuestions?.length ?? 0,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* 進階匯入（去重報告）、自動分包與 HTML 預覽匯出                      */
+/* ------------------------------------------------------------------ */
+
+export const MAX_ANSWERS_PER_PACK = 600;
+export const MAX_QUESTIONS_PER_PACK = 400;
+
+/**
+ * 將一或多個卡包資料併入目標卡包，自動略過空白與重複項目，並回傳重複明細報告。
+ * @param {object} target 目標卡包（會直接修改 answers 與 questions）
+ * @param {object|object[]} sources 單一或多個來源物件 `{ answers?: string[], questions?: object[] }`
+ * @returns {{addedAnswers: number, addedQuestions: number, duplicateAnswers: string[], duplicateQuestions: object[]}}
+ */
+export function importItemsWithReport(target, sources) {
+  const list = Array.isArray(sources) ? sources : [sources];
+  const seenA = new Set((target.answers ?? []).map(answerKey));
+  const seenQ = new Set((target.questions ?? []).map(questionKey));
+  let addedAnswers = 0;
+  let addedQuestions = 0;
+  const duplicateAnswers = [];
+  const duplicateQuestions = [];
+
+  for (const src of list) {
+    if (!src || typeof src !== 'object') continue;
+    if (Array.isArray(src.answers)) {
+      for (const rawA of src.answers) {
+        if (typeof rawA !== 'string') continue;
+        const trimmed = rawA.trim();
+        if (!trimmed || validateAnswer(trimmed).length > 0) continue;
+        const key = answerKey(trimmed);
+        if (seenA.has(key)) {
+          duplicateAnswers.push(trimmed);
+        } else {
+          seenA.add(key);
+          target.answers.push(trimmed);
+          addedAnswers++;
+        }
+      }
+    }
+    if (Array.isArray(src.questions)) {
+      for (const rawQ of src.questions) {
+        if (!rawQ || typeof rawQ !== 'object' || Array.isArray(rawQ)) continue;
+        const q = createQuestion(
+          String(rawQ.segmentA ?? ''),
+          String(rawQ.segmentB ?? ''),
+          String(rawQ.segmentC ?? ''),
+        );
+        if (validateQuestion(q).length > 0) continue;
+        const key = questionKey(q);
+        if (seenQ.has(key)) {
+          duplicateQuestions.push(q);
+        } else {
+          seenQ.add(key);
+          target.questions.push(q);
+          addedQuestions++;
+        }
+      }
+    }
+  }
+
+  return { addedAnswers, addedQuestions, duplicateAnswers, duplicateQuestions };
+}
+
+/**
+ * 依單包上限（預設 600 答案／400 題目）將卡包自動拆分為多個編號卡包。
+ * @param {object} pack
+ * @param {{maxAnswers?: number, maxQuestions?: number, baseLabel?: string, numberSingle?: boolean}} [options]
+ * @returns {{index: number, partNumber: string, label: string, pack: object}[]}
+ */
+export function splitPack(pack, {
+  maxAnswers = MAX_ANSWERS_PER_PACK,
+  maxQuestions = MAX_QUESTIONS_PER_PACK,
+  baseLabel,
+  numberSingle = true,
+} = {}) {
+  const safeMaxA = Math.max(1, Math.floor(maxAnswers));
+  const safeMaxQ = Math.max(1, Math.floor(maxQuestions));
+  const answers = pack.answers ?? [];
+  const questions = pack.questions ?? [];
+  const count = Math.max(
+    Math.ceil(answers.length / safeMaxA),
+    Math.ceil(questions.length / safeMaxQ),
+    1,
+  );
+  const base = (baseLabel ?? pack.label ?? '').trim() || '卡包';
+  const chunks = [];
+  for (let i = 0; i < count; i++) {
+    const partNumber = String(i + 1).padStart(2, '0');
+    const label = count === 1 && !numberSingle ? base : `${base}_${partNumber}`;
+    const chunkPack = createPack({
+      mode: pack.mode ?? DEFAULT_MODE,
+      label,
+      createdAt: pack.createdAt ?? nowTimestamp(),
+    });
+    chunkPack.answers = answers.slice(i * safeMaxA, (i + 1) * safeMaxA);
+    chunkPack.questions = questions
+      .slice(i * safeMaxQ, (i + 1) * safeMaxQ)
+      .map((q) => structuredClone(q));
+    if (i === 0) {
+      chunkPack.imageAnswers = structuredClone(pack.imageAnswers ?? []);
+      chunkPack.imageQuestions = structuredClone(pack.imageQuestions ?? []);
+    }
+    chunks.push({ index: i, partNumber, label, pack: chunkPack });
+  }
+  return chunks;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * 將卡包輸出為可獨立瀏覽與搜尋的 HTML 預覽檔案內容。
+ * @param {object} pack
+ * @returns {string}
+ */
+export function packToHtmlPreview(pack) {
+  const title = (pack.label ?? '').trim() || '未命名卡包';
+  const escapedTitle = escapeHtml(title);
+  const questions = pack.questions ?? [];
+  const answers = pack.answers ?? [];
+
+  const questionCards = questions.map((q, idx) => {
+    const segA = escapeHtml(q.segmentA);
+    const segB = escapeHtml(q.segmentB);
+    const segC = escapeHtml(q.segmentC ?? '');
+    const hasSecond = questionBlankCount(q) === 2;
+    return `      <div class="card q-card" data-search="${escapeHtml(`${q.segmentA} ${q.segmentB} ${q.segmentC ?? ''}`.toLowerCase())}">
+        <span class="card-no">#${idx + 1}</span>
+        <div>${segA}<span class="blank">＿＿＿＿</span>${segB}${hasSecond ? `<span class="blank">＿＿＿＿</span>${segC}` : ''}</div>
+      </div>`;
+  }).join('\n');
+
+  const answerCards = answers.map((ans, idx) => {
+    const { color, text } = parseColoredText(ans);
+    const safeColor = color && /^#[0-9A-F]{6}$/i.test(color) ? color : null;
+    const styleAttr = safeColor ? ` style="color: ${safeColor}"` : '';
+    return `      <div class="card a-card" data-search="${escapeHtml(text.toLowerCase())}">
+        <span class="card-no">#${idx + 1}</span>
+        <span${styleAttr}>${escapeHtml(text)}</span>
+      </div>`;
+  }).join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${escapedTitle} - 卡牌庫預覽</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; background: #eaf3f2; color: #0d3642; padding: 24px 16px 48px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
+    header { text-align: center; margin-bottom: 28px; }
+    h1 { color: #1e7f7a; margin: 0 0 8px; font-size: 2rem; }
+    .stats { color: #4f7c86; font-weight: 600; margin-bottom: 16px; }
+    .search-wrap { max-width: 460px; margin: 0 auto; }
+    .search-wrap input { width: 100%; padding: 10px 16px; border: 2px solid #b8d4d9; border-radius: 999px; font-size: 15px; outline: none; }
+    .search-wrap input:focus { border-color: #1e7f7a; }
+    .section { margin-bottom: 40px; }
+    .section-title { border-bottom: 2px solid #1e7f7a; padding-bottom: 8px; margin-bottom: 16px; color: #286679; display: flex; justify-content: space-between; align-items: baseline; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .card { background: #ffffff; border: 2px solid #b8d4d9; border-radius: 14px; padding: 16px 14px 14px; box-shadow: 0 3px 0 #b8d4d9; text-align: center; font-weight: 700; position: relative; overflow-wrap: anywhere; }
+    .card-no { position: absolute; top: 6px; left: 10px; font-size: 11px; opacity: 0.6; font-weight: 600; }
+    .blank { color: #1e7f7a; margin: 0 3px; font-weight: 900; }
+    .a-card { background: #28a89b; color: #ffffff; border-color: #fde047; border-width: 3px; box-shadow: 0 3px 0 #1e7f7a; }
+    .a-card .card-no { color: rgba(255,255,255,0.8); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>${escapedTitle}</h1>
+    <div class="stats">題目卡 ${questions.length} 張 ・ 答案卡 ${answers.length} 張</div>
+    <div class="search-wrap">
+      <input type="search" id="q" placeholder="搜尋題目或答案…" oninput="filterCards(this.value)">
+    </div>
+  </header>
+  <section class="section">
+    <h2 class="section-title"><span>題目卡</span><small id="q-count">${questions.length} 張</small></h2>
+    <div class="grid" id="q-grid">
+${questionCards}
+    </div>
+  </section>
+  <section class="section">
+    <h2 class="section-title"><span>答案卡</span><small id="a-count">${answers.length} 張</small></h2>
+    <div class="grid" id="a-grid">
+${answerCards}
+    </div>
+  </section>
+  <script>
+    function filterCards(val) {
+      var term = val.trim().toLowerCase();
+      [['q-grid', 'q-count'], ['a-grid', 'a-count']].forEach(function(pair) {
+        var cards = document.getElementById(pair[0]).children;
+        var shown = 0;
+        for (var i = 0; i < cards.length; i++) {
+          var match = !term || (cards[i].getAttribute('data-search') || '').indexOf(term) !== -1;
+          cards[i].hidden = !match;
+          if (match) shown++;
+        }
+        document.getElementById(pair[1]).textContent = shown + ' 張';
+      });
+    }
+  </script>
+</body>
+</html>`;
 }

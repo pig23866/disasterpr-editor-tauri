@@ -21,11 +21,13 @@
       <h1>災難公關卡包編輯器</h1>
     </div>
     <nav class="actions">
+      <button type="button" id="btn-play" class="play-btn" title="使用目前卡包進行填空派對單人試玩">▶ 開始試玩</button>
       <button type="button" id="btn-settings">遊戲設定檔</button>
       <button type="button" id="btn-workshop" hidden>工作坊卡包</button>
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
+      <button type="button" id="btn-onboarding" title="查看新手教學導覽">? 教學</button>
       <button type="button" id="btn-update" hidden>檢查更新</button>
       <a class="button" id="btn-report" href="https://github.com/felix920506/disasterpr-editor/issues/new/choose" target="_blank" rel="noopener" title="在 GitHub 回報問題或提出建議">回報問題</a>
     </nav>
@@ -70,6 +72,15 @@
       <button type="button" id="btn-redo" disabled>↷ 重做</button>
       <button type="button" id="btn-history" title="查看變更歷史，回到之前的任一步驟">變更歷史</button>
     </div>
+    <div class="storage-meter" id="storage-meter" title="瀏覽器 Local Storage 儲存空間使用量（上限約 5 MB）">
+      <div class="storage-head">
+        <span>儲存空間使用量</span>
+        <span id="storage-text">0.00 / 5 MB</span>
+      </div>
+      <div class="storage-track" role="progressbar" id="storage-progressbar" aria-label="Local Storage 儲存空間使用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="storage-fill" id="storage-fill"></div>
+      </div>
+    </div>
     <p class="save-status" id="save-status" role="status"></p>
   </aside>
 
@@ -92,6 +103,7 @@
       <div class="pack-actions">
         <button type="button" id="btn-pick">從其他卡包匯入</button>
         <button type="button" id="btn-duplicate" title="以目前卡包的內容建立一個新卡包">複製卡包</button>
+        <button type="button" id="btn-clear-pack" class="danger" title="清空此卡包中的所有題目與答案（可復原）">清空內容</button>
         <button type="button" id="btn-delete" class="danger">刪除卡包</button>
       </div>
     </section>
@@ -111,6 +123,10 @@
     </div>
 
     <section class="card panel" id="panel-questions" role="tabpanel" aria-labelledby="tab-questions">
+      <div class="input-mode-bar" role="group" aria-label="題目輸入模式">
+        <button type="button" id="q-mode-seg" class="mode-pill active" aria-pressed="true">三段式輸入</button>
+        <button type="button" id="q-mode-smart" class="mode-pill" aria-pressed="false">智慧單欄輸入（OO / {} / [] / __）</button>
+      </div>
       <form class="add-bar add-question" id="add-question-form" autocomplete="off">
         <div class="q-inputs">
           <input name="segmentA" type="text" placeholder="第一段文字" aria-label="新題目第一段文字">
@@ -121,30 +137,115 @@
         </div>
         <button type="submit" class="primary">新增題目</button>
       </form>
+      <form class="add-smart-question" id="add-smart-question-form" autocomplete="off" hidden>
+        <div class="add-bar">
+          <input name="smartQuestion" id="smart-question-input" type="text" placeholder="輸入整句題目，用 OO、{}、[] 或 __ 代表空格，例如：今天的 {} 要感謝 {}。" aria-label="智慧單欄輸入新題目">
+          <button type="submit" class="primary">新增題目</button>
+        </div>
+        <div class="live-preview" id="smart-question-preview" hidden></div>
+      </form>
       <p class="hint" id="add-question-error" role="alert" hidden></p>
       <div class="list-toolbar">
         <input type="search" id="filter-questions" placeholder="搜尋題目…" aria-label="搜尋題目">
+        <span class="filter-count" id="filter-questions-count"></span>
+        <button type="button" id="select-mode-questions">批量管理</button>
         <button type="button" id="bulk-questions">批次新增</button>
+      </div>
+      <div class="batch-bar" id="batch-bar-questions" hidden>
+        <button type="button" id="batch-all-questions">全選</button>
+        <span class="batch-count" id="batch-count-questions">已選取 0 題</span>
+        <span class="spacer"></span>
+        <button type="button" id="batch-delete-questions" class="danger" disabled>刪除選取項目</button>
       </div>
       <ol class="item-list question-list" id="question-list"></ol>
       <p class="empty" id="questions-empty">還沒有題目。在上方輸入文字新增，或使用「批次新增」。</p>
+      <div class="pagination-bar" id="page-bar-questions" hidden>
+        <button type="button" id="page-prev-questions">上一頁</button>
+        <span class="page-info" id="page-info-questions">1 / 1</span>
+        <button type="button" id="page-next-questions">下一頁</button>
+        <select id="page-size-questions" class="page-size-select" aria-label="每頁顯示題目數量">
+          <option value="50">每頁 50 題</option>
+          <option value="200">每頁 200 題</option>
+          <option value="0">顯示全部</option>
+        </select>
+      </div>
     </section>
 
     <section class="card panel" id="panel-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
-      <form class="add-bar" id="add-answer-form" autocomplete="off">
-        <input name="answer" type="text" placeholder="輸入答案後按 Enter" aria-label="新答案">
+      <form class="add-bar add-answer-bar" id="add-answer-form" autocomplete="off">
+        <div class="color-picker-wrap">
+          <input type="color" id="add-answer-color" value="#ffffff" title="選擇答案文字顏色（自動加上 <#RRGGBB>）" aria-label="新答案文字顏色">
+          <button type="button" id="add-answer-color-clear" class="color-clear" title="清除文字顏色" aria-label="清除新答案顏色" hidden>✕</button>
+        </div>
+        <input name="answer" id="add-answer-input" type="text" placeholder="輸入答案後按 Enter（可點左側選色器設定文字顏色）" aria-label="新答案">
         <button type="submit" class="primary">新增答案</button>
       </form>
+      <div class="live-preview" id="add-answer-preview" hidden></div>
       <p class="hint" id="add-answer-error" role="alert" hidden></p>
       <div class="list-toolbar">
         <input type="search" id="filter-answers" placeholder="搜尋答案…" aria-label="搜尋答案">
+        <span class="filter-count" id="filter-answers-count"></span>
+        <button type="button" id="select-mode-answers">批量管理</button>
         <button type="button" id="bulk-answers">批次新增</button>
+      </div>
+      <div class="batch-bar" id="batch-bar-answers" hidden>
+        <button type="button" id="batch-all-answers">全選</button>
+        <span class="batch-count" id="batch-count-answers">已選取 0 個</span>
+        <span class="spacer"></span>
+        <button type="button" id="batch-delete-answers" class="danger" disabled>刪除選取項目</button>
       </div>
       <ol class="item-list answer-list" id="answer-list"></ol>
       <p class="empty" id="answers-empty">還沒有答案。在上方輸入文字新增，或使用「批次新增」。</p>
+      <div class="pagination-bar" id="page-bar-answers" hidden>
+        <button type="button" id="page-prev-answers">上一頁</button>
+        <span class="page-info" id="page-info-answers">1 / 1</span>
+        <button type="button" id="page-next-answers">下一頁</button>
+        <select id="page-size-answers" class="page-size-select" aria-label="每頁顯示答案數量">
+          <option value="50">每頁 50 個</option>
+          <option value="200">每頁 200 個</option>
+          <option value="0">顯示全部</option>
+        </select>
+      </div>
     </section>
   </main>
   </div>
+
+  <!-- 填空派對：單人試玩模式 -->
+  <section class="game-view" id="game-view" aria-labelledby="game-title" hidden>
+    <div class="game-container">
+      <div class="card game-toolbar">
+        <button type="button" id="game-back">← 返回編輯器</button>
+        <div class="game-pack-picker">
+          <label for="game-pack-select" id="game-title">試玩卡包：</label>
+          <select id="game-pack-select"></select>
+        </div>
+        <button type="button" id="game-history-btn">🕒 歷史紀錄 <span class="badge" id="game-history-count">0</span></button>
+      </div>
+
+      <div class="card game-question-card">
+        <div class="game-card-accent"></div>
+        <div class="game-section-head">
+          <h3>題目卡</h3>
+          <button type="button" id="game-refresh-question">↻ 更換題目</button>
+        </div>
+        <div class="game-sentence" id="game-sentence" aria-live="polite"></div>
+      </div>
+
+      <div class="game-actions">
+        <button type="button" id="game-submit" class="primary game-cta" disabled>✓ 確認提交</button>
+        <button type="button" id="game-next" class="primary game-cta" hidden>下一題 →</button>
+        <button type="button" id="game-save-image" hidden>⬇ 儲存為圖片</button>
+      </div>
+
+      <div class="game-hand-wrap">
+        <div class="game-section-head">
+          <h3>你的手牌 <span class="badge" id="game-hand-count">0</span></h3>
+          <button type="button" id="game-redraw-hand">↻ 重抽手牌</button>
+        </div>
+        <div class="game-hand" id="game-hand"></div>
+      </div>
+    </div>
+  </section>
 
   <footer class="footer">
     <p>支援遊戲「匯入／匯出」的文字卡包格式與遊戲設定檔（settings.json）中的文字卡包。圖片卡包尚未支援。</p>
@@ -156,7 +257,12 @@
   <dialog id="dlg-import" aria-labelledby="dlg-import-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-import-title">匯入卡包</h2>
-      <p class="hint">貼上從遊戲匯出的卡包內容，匯入後會新增為一個新的卡包，不會覆蓋現有卡包。開啟遊戲設定檔（<code>settings.json</code>）時會自動切換到「遊戲設定檔」。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。一次選擇或拖放多個檔案時，每個檔案會各自成為一個卡包。</p>
+      <fieldset class="style-choice">
+        <legend>匯入方式</legend>
+        <label><input type="radio" name="import-mode" value="new" checked> 新增為獨立卡包</label>
+        <label><input type="radio" name="import-mode" value="merge"> 併入目前卡包（自動去重並顯示報告）</label>
+      </fieldset>
+      <p class="hint" id="import-mode-hint">貼上從遊戲匯出的卡包內容，匯入後會新增為一個新的卡包，不會覆蓋現有卡包。開啟遊戲設定檔（<code>settings.json</code>）時會自動切換到「遊戲設定檔」。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。</p>
       <textarea id="import-text" rows="10" spellcheck="false" placeholder='{"mode":"general","label":"…","answers":[…],"questions":[…]}'></textarea>
       <p class="field-error" id="import-error" role="alert" hidden></p>
       <div class="dialog-actions">
@@ -169,23 +275,70 @@
     </form>
   </dialog>
 
+  <!-- 匯入完成報告（併入目前卡包時顯示重複明細） -->
+  <dialog id="dlg-import-report" class="wide" aria-labelledby="dlg-import-report-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-import-report-title">匯入完成報告</h2>
+      <div class="report-badges" id="import-report-badges"></div>
+      <div class="report-details" id="import-report-details"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close" class="primary">我知道了</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 匯出 -->
   <dialog id="dlg-export" aria-labelledby="dlg-export-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-export-title">匯出卡包</h2>
       <fieldset class="style-choice">
+        <legend>匯出方式</legend>
+        <label><input type="radio" name="export-mode" value="single" checked> 單一卡包 JSON</label>
+        <label><input type="radio" name="export-mode" value="chunks"> 自動分包（600 答案／400 題目上限）</label>
+        <label><input type="radio" name="export-mode" value="html"> HTML 預覽網頁</label>
+      </fieldset>
+      <p class="hint notice-inline" id="export-limit-notice" hidden></p>
+      <fieldset class="style-choice" id="export-style-fieldset">
         <legend>輸出格式</legend>
         <label><input type="radio" name="export-style" value="escaped" checked> 新版（<code>\uXXXX</code>）</label>
         <label><input type="radio" name="export-style" value="raw"> 舊版（原始字元）</label>
       </fieldset>
       <p class="hint" id="export-style-hint" hidden></p>
       <p class="field-error" id="export-error" role="alert" hidden></p>
-      <textarea id="export-text" rows="10" readonly spellcheck="false"></textarea>
-      <div class="dialog-actions">
-        <button type="button" id="export-download">下載檔案</button>
-        <span class="spacer"></span>
-        <button value="close">關閉</button>
-        <button type="button" id="export-copy" class="primary">複製到剪貼簿</button>
+
+      <!-- 模式 1：單一 JSON -->
+      <div id="export-single-panel" class="dialog-section">
+        <textarea id="export-text" rows="9" readonly spellcheck="false"></textarea>
+        <div class="dialog-actions">
+          <button type="button" id="export-download">下載 .json</button>
+          <button type="button" id="export-download-txt">下載 .txt</button>
+          <span class="spacer"></span>
+          <button value="close">關閉</button>
+          <button type="button" id="export-copy" class="primary">複製到剪貼簿</button>
+        </div>
+      </div>
+
+      <!-- 模式 2：自動分包（上限 600 答 / 400 題） -->
+      <div id="export-chunks-panel" class="dialog-section" hidden>
+        <p class="hint" id="export-chunks-summary"></p>
+        <ul class="chunk-list" id="export-chunks-list"></ul>
+        <div class="dialog-actions">
+          <button type="button" id="export-chunks-txt" class="primary">下載全部分包 (.txt)</button>
+          <button type="button" id="export-chunks-json">下載全部分包 (.json)</button>
+          <span class="spacer"></span>
+          <button value="close">關閉</button>
+        </div>
+      </div>
+
+      <!-- 模式 3：HTML 預覽 -->
+      <div id="export-html-panel" class="dialog-section" hidden>
+        <p class="hint" id="export-html-summary"></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button value="close">關閉</button>
+          <button type="button" id="export-download-html" class="primary">下載 HTML 預覽檔 (.html)</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -497,6 +650,37 @@
         <span class="spacer"></span>
         <button value="close">關閉</button>
         <button type="button" id="update-check" class="primary">重新檢查</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 試玩歷史紀錄 -->
+  <dialog id="dlg-play-history" class="wide" aria-labelledby="dlg-play-history-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-play-history-title">填空試玩歷史紀錄</h2>
+      <p class="hint">這裡記錄你在試玩模式中提交過的趣味造句，可隨時將任一筆紀錄下載為圖片分享。</p>
+      <ul class="play-history-list" id="play-history-list"></ul>
+      <p class="empty" id="play-history-empty">尚無試玩歷史紀錄。快去試玩一題並提交看看吧！</p>
+      <div class="dialog-actions">
+        <button type="button" id="play-history-clear" class="danger">清空此卡包紀錄</button>
+        <span class="spacer"></span>
+        <button value="close" class="primary">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 新手教學導覽 -->
+  <dialog id="dlg-onboarding" aria-labelledby="onboarding-title">
+    <form method="dialog" class="dialog-body onboarding-body">
+      <div class="onboarding-icon" id="onboarding-icon" aria-hidden="true">✨</div>
+      <h2 id="onboarding-title">歡迎來到災難公關編輯器＆填空派對！</h2>
+      <p class="onboarding-desc" id="onboarding-desc"></p>
+      <div class="onboarding-dots" id="onboarding-dots" aria-hidden="true"></div>
+      <div class="dialog-actions onboarding-actions">
+        <button type="button" id="onboarding-prev">← 上一步</button>
+        <button value="close" id="onboarding-skip">略過</button>
+        <span class="spacer"></span>
+        <button type="button" id="onboarding-next" class="primary">下一步 →</button>
       </div>
     </form>
   </dialog>

@@ -1,0 +1,482 @@
+/**
+ * 填空派對（單人試玩模式）、遊玩歷史紀錄、儲存空間計算與造句圖片匯出。
+ *
+ * 核心回合與歷史邏輯不依賴 DOM，可在 Node.js 測試；
+ * `renderRecordToDataUrl` 使用瀏覽器 Canvas 2D API 繪製高解析度分享圖片（無需外部套件，亦不受外部字型 CORS 影響）。
+ */
+import { questionBlankCount, questionKey, parseColoredText } from './cardpack.js';
+
+export const HAND_SIZE = 11;
+export const PLAY_HISTORY_PREFIX = 'disasterpr-editor:play-history:';
+export const PLAY_SESSION_PREFIX = 'disasterpr-editor:play-session:';
+export const MAX_PLAY_HISTORY = 200;
+export const STORAGE_QUOTA_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/**
+ * 計算 Local Storage 目前使用的位元組數（UTF-16 每字元 2 bytes）與佔比。
+ * @param {{length?: number, key?: (i: number) => string|null, getItem: (k: string) => string|null}} storage
+ * @param {number} [limitBytes]
+ * @returns {{usage: number, limit: number, ratio: number}}
+ */
+export function measureStorageUsage(storage, limitBytes = STORAGE_QUOTA_BYTES) {
+  let chars = 0;
+  try {
+    const len = typeof storage?.length === 'number' ? storage.length : 0;
+    for (let i = 0; i < len; i++) {
+      const k = storage.key(i);
+      if (k !== null && k !== undefined) {
+        const v = storage.getItem(k) ?? '';
+        chars += k.length + v.length;
+      }
+    }
+  } catch {
+    // 忽略隱私模式或存取受限錯誤
+  }
+  const usage = chars * 2;
+  const limit = Math.max(1, limitBytes);
+  return { usage, limit, ratio: usage / limit };
+}
+
+/**
+ * 隨機抽取一張題目卡（若題庫超過 1 題，盡量避免與上一題完全相同）。
+ * @param {object[]} questions
+ * @param {object|null} [excludeQuestion]
+ * @param {() => number} [rng]
+ * @returns {object|null}
+ */
+export function drawRandomQuestion(questions, excludeQuestion = null, rng = Math.random) {
+  if (!Array.isArray(questions) || questions.length === 0) return null;
+  if (questions.length === 1 || !excludeQuestion) {
+    return structuredClone(questions[Math.floor(rng() * questions.length)]);
+  }
+  const prevKey = questionKey(excludeQuestion);
+  const candidates = questions.filter((q) => questionKey(q) !== prevKey);
+  const pool = candidates.length > 0 ? candidates : questions;
+  return structuredClone(pool[Math.floor(rng() * pool.length)]);
+}
+
+/**
+ * 隨機抽取指定數量的手牌答案卡。
+ * 答案庫足夠時以不重複抽樣抽出，不足時先取全部可用答案，若仍少於 `minRequired` 則補齊。
+ * @param {string[]} answers
+ * @param {number} [count]
+ * @param {{exclude?: string[], minRequired?: number, rng?: () => number}} [options]
+ * @returns {string[]}
+ */
+export function drawRandomHand(answers, count = HAND_SIZE, {
+  exclude = [],
+  minRequired = 2,
+  rng = Math.random,
+} = {}) {
+  if (!Array.isArray(answers) || answers.length === 0) return [];
+  const excludeCounts = new Map();
+  for (const a of exclude) excludeCounts.set(a, (excludeCounts.get(a) ?? 0) + 1);
+
+  const pool = [];
+  for (const a of answers) {
+    const left = excludeCounts.get(a) ?? 0;
+    if (left > 0) {
+      excludeCounts.set(a, left - 1);
+    } else {
+      pool.push(a);
+    }
+  }
+
+  // Fisher-Yates 洗牌取前 count 張
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const hand = shuffled.slice(0, count);
+  // 若卡包答案極少（例如只有 1 張答案但題目需填 2 格），補齊至至少可填滿空格
+  const needed = Math.max(0, minRequired - (hand.length + exclude.length));
+  for (let i = 0; i < needed; i++) {
+    hand.push(answers[Math.floor(rng() * answers.length)]);
+  }
+  return hand;
+}
+
+/**
+ * 建立新回合狀態。
+ * @param {object} pack
+ * @param {{prevQuestion?: object|null, rng?: () => number}} [options]
+ */
+export function createRoundState(pack, { prevQuestion = null, rng = Math.random } = {}) {
+  const questions = pack?.questions ?? [];
+  const answers = pack?.answers ?? [];
+  if (!questions.length || !answers.length) return null;
+  const question = drawRandomQuestion(questions, prevQuestion, rng);
+  const blanksCount = questionBlankCount(question);
+  const hand = drawRandomHand(answers, HAND_SIZE, { minRequired: blanksCount, rng });
+  return {
+    question,
+    blanksCount,
+    hand,
+    selectedAnswers: Array(blanksCount).fill(null),
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 點擊手牌填入第一個空的填答處。
+ */
+export function selectHandAnswer(round, handIndex) {
+  if (!round || round.isSubmitted) return false;
+  if (handIndex < 0 || handIndex >= round.hand.length) return false;
+  const emptyIdx = round.selectedAnswers.findIndex((a) => a === null);
+  if (emptyIdx === -1) return false;
+  const [picked] = round.hand.splice(handIndex, 1);
+  round.selectedAnswers[emptyIdx] = picked;
+  return true;
+}
+
+/**
+ * 點擊已填入的空格將答案退回手牌。
+ */
+export function removeSlotAnswer(round, slotIndex) {
+  if (!round || round.isSubmitted) return false;
+  if (slotIndex < 0 || slotIndex >= round.selectedAnswers.length) return false;
+  const ans = round.selectedAnswers[slotIndex];
+  if (ans === null) return false;
+  round.selectedAnswers[slotIndex] = null;
+  round.hand.push(ans);
+  return true;
+}
+
+/**
+ * 更換題目（保留目前手牌並退回已填入空格的答案卡）。
+ */
+export function refreshRoundQuestion(round, pack, rng = Math.random) {
+  if (!round || round.isSubmitted) return false;
+  const questions = pack?.questions ?? [];
+  if (!questions.length) return false;
+  const returned = round.selectedAnswers.filter((a) => a !== null);
+  round.hand.push(...returned);
+  const nextQ = drawRandomQuestion(questions, round.question, rng);
+  const blanksCount = questionBlankCount(nextQ);
+  round.question = nextQ;
+  round.blanksCount = blanksCount;
+  round.selectedAnswers = Array(blanksCount).fill(null);
+  if (round.hand.length < blanksCount && (pack?.answers?.length ?? 0) > 0) {
+    const extra = drawRandomHand(pack.answers, blanksCount - round.hand.length, {
+      exclude: round.hand,
+      minRequired: blanksCount,
+      rng,
+    });
+    round.hand.push(...extra);
+  }
+  return true;
+}
+
+/**
+ * 重抽手牌（保留目前已填入空格的答案，重抽剩餘手牌）。
+ */
+export function redrawRoundHand(round, pack, rng = Math.random) {
+  if (!round || round.isSubmitted) return false;
+  const answers = pack?.answers ?? [];
+  if (!answers.length) return false;
+  const placed = round.selectedAnswers.filter((a) => a !== null);
+  const drawCount = Math.max(1, HAND_SIZE - placed.length);
+  round.hand = drawRandomHand(answers, drawCount, {
+    exclude: placed,
+    minRequired: round.blanksCount,
+    rng,
+  });
+  return true;
+}
+
+export function canSubmitRound(round) {
+  return Boolean(
+    round &&
+    !round.isSubmitted &&
+    round.question &&
+    round.selectedAnswers.length === round.blanksCount &&
+    round.selectedAnswers.every((a) => a !== null),
+  );
+}
+
+/**
+ * 提交本回合填空，回傳歷史紀錄物件。
+ */
+export function submitRound(round, now = Date.now()) {
+  if (!canSubmitRound(round)) return null;
+  round.isSubmitted = true;
+  const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
+  round.lastRecordId = id;
+  return {
+    id,
+    question: structuredClone(round.question),
+    answers: round.selectedAnswers.filter((a) => a !== null),
+    timestamp: now,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 歷史紀錄與回合暫存                                                  */
+/* ------------------------------------------------------------------ */
+
+export function loadPlayHistory(storage, entryId) {
+  if (!entryId) return [];
+  try {
+    const raw = storage.getItem(`${PLAY_HISTORY_PREFIX}${entryId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((r) => r && typeof r === 'object' && r.question && Array.isArray(r.answers));
+  } catch {
+    return [];
+  }
+}
+
+export function savePlayHistory(storage, entryId, records) {
+  if (!entryId) return false;
+  try {
+    const trimmed = records.slice(0, MAX_PLAY_HISTORY);
+    if (trimmed.length === 0) {
+      storage.removeItem?.(`${PLAY_HISTORY_PREFIX}${entryId}`);
+    } else {
+      storage.setItem(`${PLAY_HISTORY_PREFIX}${entryId}`, JSON.stringify(trimmed));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadPlaySession(sessionStore, entryId) {
+  if (!entryId || !sessionStore) return null;
+  try {
+    const raw = sessionStore.getItem(`${PLAY_SESSION_PREFIX}${entryId}`);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !data.question || !Array.isArray(data.hand) || !Array.isArray(data.selectedAnswers)) {
+      return null;
+    }
+    return {
+      question: data.question,
+      blanksCount: questionBlankCount(data.question),
+      hand: data.hand,
+      selectedAnswers: data.selectedAnswers,
+      isSubmitted: Boolean(data.isSubmitted),
+      lastRecordId: data.lastRecordId ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function savePlaySession(sessionStore, entryId, round) {
+  if (!entryId || !sessionStore) return;
+  try {
+    if (!round) {
+      sessionStore.removeItem(`${PLAY_SESSION_PREFIX}${entryId}`);
+    } else {
+      sessionStore.setItem(`${PLAY_SESSION_PREFIX}${entryId}`, JSON.stringify(round));
+    }
+  } catch {
+    // 忽略 sessionStorage 配額或存取限制
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Canvas 2D 造句分享圖片產生器                                        */
+/* ------------------------------------------------------------------ */
+
+function isLightHexColor(hex) {
+  const m = String(hex ?? '').match(/^#([0-9A-Fa-f]{6})$/);
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  // 相對亮度近似值
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.72;
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+/**
+ * 將單筆歷史造句紀錄繪製成高解析度 JPEG Data URL，供下載保存與分享。
+ * @param {{question: object, answers: string[], timestamp?: number}} record
+ * @param {{packLabel?: string}} [options]
+ * @returns {string} data:image/jpeg;base64,...
+ */
+export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {}) {
+  if (typeof document === 'undefined') {
+    throw new Error('圖片匯出需要在瀏覽器環境中執行');
+  }
+  const width = 800;
+  const padX = 56;
+  const innerWidth = width - padX * 2;
+  const fontSize = 30;
+  const lineHeight = 52;
+  const fontFamily = '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+
+  // 建立測量用畫布
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+  mctx.font = `700 ${fontSize}px ${fontFamily}`;
+
+  // 組裝字元 token 清單，支援題目段落與彩色答案底線／深色襯底
+  const segments = [];
+  const q = record.question ?? { segmentA: '', segmentB: '', segmentC: '' };
+  const ans0 = parseColoredText(record.answers?.[0] ?? '＿＿');
+  segments.push({ text: q.segmentA ?? '', isAnswer: false, color: null });
+  segments.push({ text: ` ${ans0.text} `, isAnswer: true, color: ans0.color });
+  segments.push({ text: q.segmentB ?? '', isAnswer: false, color: null });
+  if (questionBlankCount(q) === 2 && (record.answers?.length ?? 0) > 1) {
+    const ans1 = parseColoredText(record.answers[1] ?? '＿＿');
+    segments.push({ text: ` ${ans1.text} `, isAnswer: true, color: ans1.color });
+    segments.push({ text: q.segmentC ?? '', isAnswer: false, color: null });
+  }
+
+  const tokens = [];
+  for (const seg of segments) {
+    for (const ch of [...seg.text]) {
+      if (ch === '\r') continue;
+      tokens.push({
+        ch,
+        isAnswer: seg.isAnswer,
+        color: seg.color,
+        width: ch === '\n' ? 0 : mctx.measureText(ch).width,
+      });
+    }
+  }
+
+  // 自動斷行計算
+  const lines = [[]];
+  let lineW = 0;
+  for (const tok of tokens) {
+    if (tok.ch === '\n') {
+      lines.push([]);
+      lineW = 0;
+      continue;
+    }
+    if (lineW + tok.width > innerWidth && lines[lines.length - 1].length > 0) {
+      lines.push([]);
+      lineW = 0;
+    }
+    lines[lines.length - 1].push(tok);
+    lineW += tok.width;
+  }
+
+  const headerH = 74;
+  const bodyTop = headerH + 36;
+  const bodyH = Math.max(1, lines.length) * lineHeight;
+  const footerH = 56;
+  const height = bodyTop + bodyH + footerH + 28;
+  const dpr = 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  // 背景與卡片外框
+  ctx.fillStyle = '#deeceb';
+  ctx.fillRect(0, 0, width, height);
+
+  const cardX = 20;
+  const cardY = 20;
+  const cardW = width - 40;
+  const cardH = height - 40;
+
+  drawRoundedRect(ctx, cardX, cardY + 4, cardW, cardH, 24);
+  ctx.fillStyle = '#b8d4d9';
+  ctx.fill();
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#28a89b';
+  ctx.stroke();
+
+  // 頂部色條與標題
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+  ctx.clip();
+  ctx.fillStyle = '#28a89b';
+  ctx.fillRect(cardX, cardY, cardW, 54);
+  ctx.font = `800 18px ${fontFamily}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`填空派對｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.restore();
+
+  // 繪製內文與答案
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
+  ctx.textBaseline = 'alphabetic';
+
+  lines.forEach((lineTokens, rowIdx) => {
+    const baselineY = bodyTop + rowIdx * lineHeight + fontSize;
+    let cursorX = padX;
+
+    // 先將同行連續的答案 token 合併繪製圓角底色或底線
+    let idx = 0;
+    while (idx < lineTokens.length) {
+      const first = lineTokens[idx];
+      if (!first.isAnswer) {
+        ctx.fillStyle = '#0d3642';
+        ctx.fillText(first.ch, cursorX, baselineY);
+        cursorX += first.width;
+        idx++;
+        continue;
+      }
+      let end = idx;
+      let runW = 0;
+      while (end < lineTokens.length && lineTokens[end].isAnswer && lineTokens[end].color === first.color) {
+        runW += lineTokens[end].width;
+        end++;
+      }
+      const rawColor = first.color;
+      const needsDarkChip = rawColor && isLightHexColor(rawColor);
+      if (needsDarkChip) {
+        drawRoundedRect(ctx, cursorX + 2, baselineY - fontSize - 2, Math.max(8, runW - 4), fontSize + 12, 10);
+        ctx.fillStyle = '#28a89b';
+        ctx.fill();
+      } else {
+        // 底線強調
+        ctx.fillStyle = rawColor || '#1e7f7a';
+        ctx.fillRect(cursorX + 4, baselineY + 6, Math.max(8, runW - 8), 3.5);
+      }
+
+      ctx.fillStyle = rawColor || '#1e7f7a';
+      let subX = cursorX;
+      for (let k = idx; k < end; k++) {
+        ctx.fillText(lineTokens[k].ch, subX, baselineY);
+        subX += lineTokens[k].width;
+      }
+      cursorX = subX;
+      idx = end;
+    }
+  });
+
+  // 底部時間戳記
+  const timeStr = record.timestamp
+    ? new Date(record.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+  if (timeStr) {
+    ctx.font = `600 14px ${fontFamily}`;
+    ctx.fillStyle = '#4f7c86';
+    ctx.textAlign = 'right';
+    ctx.fillText(timeStr, width - padX, height - 36);
+    ctx.textAlign = 'left';
+  }
+
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
