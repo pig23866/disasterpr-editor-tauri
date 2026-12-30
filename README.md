@@ -3,6 +3,8 @@
 # 災難公關卡包編輯器（Tauri 2 + WebView2 桌面版）
 
 > [!TIP]
+> 🌐 **網頁版（免安裝，開啟即用）**：**[https://pig23866.github.io/disasterpr-editor-tauri/](https://pig23866.github.io/disasterpr-editor-tauri/)**
+>
 > 本儲存庫是 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor) 的 **Tauri 2 + WebView2 桌面版**（Windows NSIS 安裝檔 3.5 MB／單檔免安裝版 12 MB）。
 > 下載位置、與原版（Electron）的差異、本版調整項目與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)**。
 
