@@ -193,6 +193,7 @@ export function createImageRoundState(pack, { prevQuestion = null, rng = Math.ra
   const hand = drawRandomImageHand(imageAnswers, HAND_SIZE, { minRequired: 1, rng });
   return {
     mode: 'image',
+    packMode: pack?.mode === 'gif' ? 'gif' : 'image',
     question,
     blanksCount: 1,
     hand,
@@ -550,6 +551,7 @@ export function createReverseImageRoundState(pack, { prevPromptUrl = null, rng =
   return {
     mode: 'image',
     reverse: true,
+    packMode: pack?.mode === 'gif' ? 'gif' : 'image',
     promptCount: 1,
     question: pickedImg,
     blanksCount: 1,
@@ -624,6 +626,55 @@ export function redrawReverseRoundHand(round, pack, rng = Math.random) {
 }
 
 /**
+ * 依回合狀態正規化產生歷史紀錄物件（供 submitRound 與存圖備援共用）。
+ * 反轉模式會自動正規化為 { question: 題目/情境, answers: 答案/圖片, reverse: true }，
+ * 並保留 packMode（'text' | 'image' | 'gif'）以便正確顯示標籤。
+ */
+export function buildRoundRecord(round, { id = null, now = Date.now() } = {}) {
+  if (!round || round.question === null || round.question === undefined) return null;
+  const recordId = id ?? round.lastRecordId ?? `${now}-${Math.random().toString(36).slice(2, 7)}`;
+  const isMedia = round.mode === 'image';
+  const packMode = isMedia ? (round.packMode === 'gif' ? 'gif' : 'image') : 'text';
+
+  if (round.reverse) {
+    if (isMedia) {
+      return {
+        id: recordId,
+        mode: 'image',
+        packMode,
+        reverse: true,
+        question: String(round.selectedAnswers?.[0] ?? ''),
+        answers: [structuredClone(round.question)],
+        timestamp: now,
+      };
+    }
+    const pickedQ = structuredClone(round.selectedAnswers?.[0] ?? { segmentA: '', segmentB: '', segmentC: '' });
+    const needed = questionBlankCount(pickedQ);
+    const promptAns = Array.isArray(round.question)
+      ? round.question.slice(0, needed).map((a) => String(a))
+      : [String(round.question)];
+    return {
+      id: recordId,
+      mode: 'text',
+      packMode: 'text',
+      reverse: true,
+      question: pickedQ,
+      answers: promptAns,
+      timestamp: now,
+    };
+  }
+  return {
+    id: recordId,
+    mode: isMedia ? 'image' : 'text',
+    packMode,
+    reverse: false,
+    question: structuredClone(round.question),
+    answers: (round.selectedAnswers ?? []).filter((a) => a !== null).map((a) => structuredClone(a)),
+    timestamp: now,
+  };
+}
+
+/**
  * 提交本回合填空，回傳歷史紀錄物件。
  * 反轉模式提交時會自動正規化為 { question: 題目/情境, answers: 答案/圖片, reverse: true }，
  * 以便共用既有的歷史紀錄列表與 Canvas 2D 匯出圖片功能。
@@ -633,39 +684,7 @@ export function submitRound(round, now = Date.now()) {
   round.isSubmitted = true;
   const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
   round.lastRecordId = id;
-  if (round.reverse) {
-    if (round.mode === 'image') {
-      return {
-        id,
-        mode: 'image',
-        reverse: true,
-        question: String(round.selectedAnswers[0]),
-        answers: [structuredClone(round.question)],
-        timestamp: now,
-      };
-    }
-    const pickedQ = structuredClone(round.selectedAnswers[0]);
-    const needed = questionBlankCount(pickedQ);
-    const promptAns = Array.isArray(round.question)
-      ? round.question.slice(0, needed).map((a) => String(a))
-      : [String(round.question)];
-    return {
-      id,
-      mode: 'text',
-      reverse: true,
-      question: pickedQ,
-      answers: promptAns,
-      timestamp: now,
-    };
-  }
-  return {
-    id,
-    mode: round.mode === 'image' ? 'image' : 'text',
-    reverse: false,
-    question: structuredClone(round.question),
-    answers: round.selectedAnswers.filter((a) => a !== null).map((a) => structuredClone(a)),
-    timestamp: now,
-  };
+  return buildRoundRecord(round, { id, now });
 }
 
 /* ------------------------------------------------------------------ */
@@ -713,6 +732,7 @@ export function loadPlaySession(sessionStore, entryId) {
     const reverse = Boolean(data.reverse);
     return {
       mode,
+      packMode: data.packMode === 'gif' ? 'gif' : (mode === 'image' ? 'image' : 'text'),
       reverse,
       promptCount: data.promptCount === 2 ? 2 : 1,
       question: data.question,
@@ -1051,7 +1071,9 @@ export async function renderImageRecordToDataUrl(record, { packLabel = '填空�
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對｜${record?.reverse ? '簡報反轉' : '簡報'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  const baseModeName = record?.packMode === 'gif' ? '動圖' : '簡報';
+  const modeTitle = record?.reverse ? `${baseModeName}反轉` : baseModeName;
+  ctx.fillText(`填空派對｜${modeTitle}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 情境文字

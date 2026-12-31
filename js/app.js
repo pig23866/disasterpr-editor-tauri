@@ -112,6 +112,7 @@ import {
   redrawRoundHand,
   redrawImageRoundHand,
   canSubmitRound,
+  buildRoundRecord,
   submitRound,
   loadPlayHistory,
   savePlayHistory,
@@ -172,6 +173,9 @@ const state = {
   gameSelectedPackIds: [],
   gamePopoverDraftIds: [],
   gameRound: null,
+  gameHandDealSeq: 0,
+  gameLastRenderedDealSeq: -1,
+  gameJustPlacedSlot: -1,
   /**
    * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
    * （filePath、mtimeMs 只有桌面版從電腦讀取或儲存時才有；mtimeMs 用來偵測檔案是否在讀取後被遊戲改過）
@@ -902,7 +906,6 @@ function imageAnswerRow(card, i) {
   const img = el('img', {
     src: url,
     alt: `圖片卡 #${i + 1}`,
-    crossOrigin: 'anonymous',
     loading: 'lazy',
   });
   img.addEventListener('load', () => {
@@ -1773,6 +1776,14 @@ function jumpListToLastPage(kind) {
   }
 }
 
+function flashListItem(listId, index) {
+  const row = $(listId)?.querySelector(`li[data-index="${index}"]`);
+  if (!row) return;
+  row.classList.remove('flash');
+  void row.offsetWidth;
+  row.classList.add('flash');
+}
+
 function bindAddForms() {
   const savedMode = storage.getItem(STORAGE_Q_INPUT_MODE);
   if (savedMode === 'smart') setQuestionInputMode('smart');
@@ -1803,6 +1814,7 @@ function bindAddForms() {
     state.pack.questions.push(q);
     jumpListToLastPage('questions');
     renderQuestions();
+    flashListItem('question-list', state.pack.questions.length - 1);
     refresh();
     qForm.reset();
     syncSecondBlank(qForm);
@@ -1837,6 +1849,7 @@ function bindAddForms() {
     state.pack.questions.push(q);
     jumpListToLastPage('questions');
     renderQuestions();
+    flashListItem('question-list', state.pack.questions.length - 1);
     refresh();
     smartInput.value = '';
     updateSmartQuestionPreview();
@@ -1877,6 +1890,7 @@ function bindAddForms() {
     state.pack.answers.push(value);
     jumpListToLastPage('answers');
     renderAnswers();
+    flashListItem('answer-list', state.pack.answers.length - 1);
     refresh();
     aInput.value = '';
     aColor.value = '#ffffff';
@@ -1906,6 +1920,7 @@ function bindAddForms() {
     state.pack.imageQuestions.push(value);
     jumpListToLastPage('image-questions');
     renderImageQuestions();
+    flashListItem('image-question-list', state.pack.imageQuestions.length - 1);
     refresh();
     iqInput.value = '';
     iqInput.focus();
@@ -1928,7 +1943,7 @@ function bindAddForms() {
     }
     iaPreview.hidden = false;
     const status = el('div', { class: 'preview-status', textContent: '圖片預覽載入中…' });
-    const img = el('img', { src: url, alt: '圖片預覽', crossOrigin: 'anonymous' });
+    const img = el('img', { src: url, alt: '圖片預覽' });
     img.addEventListener('load', () => {
       if (!iaWidth.value && img.naturalWidth) iaWidth.value = String(img.naturalWidth);
       if (!iaHeight.value && img.naturalHeight) iaHeight.value = String(img.naturalHeight);
@@ -1967,6 +1982,7 @@ function bindAddForms() {
     state.pack.imageAnswers.push(card);
     jumpListToLastPage('image-answers');
     renderImageAnswers();
+    flashListItem('image-answer-list', state.pack.imageAnswers.length - 1);
     refresh();
     iaUrl.value = '';
     iaWidth.value = '';
@@ -2612,7 +2628,7 @@ function confirmMerge() {
   resetFilters();
   renderAll();
   saveNow();
-  toast(`已合併為「${packDisplayName(entry.pack)}」：${stats.questions} 題、${stats.answers} 答`,
+  toast(`已合併為「${packDisplayName(entry.pack)}」：${packCountsText(entry.pack)}`,
     undoAction(currentHistoryId()));
 }
 
@@ -2637,7 +2653,7 @@ function openDiff() {
   if (entries.length < 2) return;
   const options = entries.map((e) => el('option', {
     value: e.id,
-    textContent: `${packDisplayName(e.pack)}（${e.pack.questions.length} 題・${e.pack.answers.length} 答）`,
+    textContent: `${packDisplayName(e.pack)}（[${packModeShortLabel(e.pack.mode)}] ${packCountsText(e.pack)}）`,
   }));
   $('diff-a').replaceChildren(...options);
   $('diff-b').replaceChildren(...options.map((o) => o.cloneNode(true)));
@@ -3840,7 +3856,7 @@ function isDesktopBrowser() {
 
 /** 網頁版：提示 Windows 電腦使用者有桌面版 */
 function initDesktopHint() {
-  if (desktop || storage.getItem(STORAGE_DESKTOP_HINT) || !isDesktopBrowser()) return;
+  if (desktop || window.tauriStorage || storage.getItem(STORAGE_DESKTOP_HINT) || !isDesktopBrowser()) return;
   $('desktop-hint').hidden = false;
   $('desktop-hint-close').addEventListener('click', () => {
     $('desktop-hint').hidden = true;
@@ -4108,6 +4124,18 @@ function getGamePackLabel() {
   return packDisplayName(state.pack);
 }
 
+function bumpHandDeal() {
+  state.gameHandDealSeq += 1;
+}
+
+function triggerWhiteboardAnim(kind) {
+  const board = document.querySelector('.game-whiteboard');
+  if (!board) return;
+  board.classList.remove('board-anim-refresh', 'board-anim-submit');
+  void board.offsetWidth;
+  board.classList.add(kind === 'submit' ? 'board-anim-submit' : 'board-anim-refresh');
+}
+
 function ensureGameRound({ forceNew = false } = {}) {
   state.gameHoverHandIndex = null;
   if (!syncGameSelection()) {
@@ -4130,7 +4158,9 @@ function ensureGameRound({ forceNew = false } = {}) {
     const saved = loadPlaySession(getSessionStore(), sessionKey);
     if (saved && (saved.mode ?? 'text') === roundKind && Boolean(saved.reverse) === reverse &&
         (!reverse || roundKind === 'image' || saved.promptCount === state.gameReverseCount)) {
+      if (saved.mode === 'image' && mode === 'gif') saved.packMode = 'gif';
       state.gameRound = saved;
+      bumpHandDeal();
       return saved;
     }
   }
@@ -4159,6 +4189,7 @@ function ensureGameRound({ forceNew = false } = {}) {
       : createRoundState(combinedPack, { prevQuestion });
   }
   savePlaySession(getSessionStore(), sessionKey, state.gameRound);
+  bumpHandDeal();
   return state.gameRound;
 }
 
@@ -4181,6 +4212,7 @@ function openGameView() {
   closeGameModePopover();
   closeGamePackPopover();
   ensureGameRound();
+  bumpHandDeal();
   renderGameView();
 }
 
@@ -4352,14 +4384,14 @@ function renderFilledQuestionNodes(question, answers, { isPreview = false } = {}
   return { parts, plainText: plainPieces.join('') };
 }
 
-function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
+function createSlotElement(answer, slotIndex, isActive, isSubmitted, justPlaced = false) {
   if (answer !== null && answer !== undefined) {
     const parsed = parseColoredText(answer);
     const span = el('span', { textContent: parsed.text });
     if (parsed.color) span.style.color = parsed.color;
     const node = el('button', {
       type: 'button',
-      class: `game-slot filled${isSubmitted ? '' : ' removable'}`,
+      class: `game-slot filled${isSubmitted ? '' : ' removable'}${justPlaced ? ' just-placed' : ''}`,
       disabled: isSubmitted,
       title: isSubmitted ? '' : '點擊將此卡牌退回手牌',
     }, span);
@@ -4379,12 +4411,12 @@ function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
   });
 }
 
-function createImageSlotElement(card, isActive, isSubmitted) {
+function createImageSlotElement(card, isActive, isSubmitted, justPlaced = false) {
   if (card && typeof card === 'object' && card.url) {
-    const img = el('img', { src: card.url, alt: '已選圖片卡', crossOrigin: 'anonymous' });
+    const img = el('img', { src: card.url, alt: '已選圖片卡' });
     const node = el('button', {
       type: 'button',
-      class: `game-slot game-image-slot filled${isSubmitted ? '' : ' removable'}`,
+      class: `game-slot game-image-slot filled${isSubmitted ? '' : ' removable'}${justPlaced ? ' just-placed' : ''}`,
       disabled: isSubmitted,
       title: isSubmitted ? '' : '點擊將此圖片卡退回手牌',
     }, img);
@@ -4405,6 +4437,8 @@ function createImageSlotElement(card, isActive, isSubmitted) {
 }
 
 function renderGameWhiteboard() {
+  const placedSlot = state.gameJustPlacedSlot;
+  state.gameJustPlacedSlot = -1;
   const round = state.gameRound;
   const sentence = $('game-sentence');
   if (!round || round.question === null || round.question === undefined) {
@@ -4424,7 +4458,7 @@ function renderGameWhiteboard() {
 
     if (media) {
       const imgUrl = String(question?.url ?? '');
-      const imgNode = el('img', { src: imgUrl, alt: '題目圖片卡', crossOrigin: 'anonymous' });
+      const imgNode = el('img', { src: imgUrl, alt: '題目圖片卡' });
       const frame = el('div', { class: 'game-reverse-img-frame' }, imgNode);
 
       let slot;
@@ -4434,7 +4468,7 @@ function renderGameWhiteboard() {
         sentence.style.setProperty('--board-font-size', `${fs}rem`);
         slot = el('button', {
           type: 'button',
-          class: 'game-reverse-scenario-slot filled',
+          class: `game-reverse-scenario-slot filled${placedSlot === 0 ? ' just-placed' : ''}`,
           disabled: isSubmitted,
           title: isSubmitted ? '' : '點擊將此情境卡退回手牌',
           textContent: text,
@@ -4474,7 +4508,7 @@ function renderGameWhiteboard() {
       } else {
         const btn = el('button', {
           type: 'button',
-          class: 'game-reverse-picked-btn',
+          class: `game-reverse-picked-btn${placedSlot === 0 ? ' just-placed' : ''}`,
           disabled: isSubmitted,
           title: isSubmitted ? '' : '點擊將此題目卡退回手牌',
         }, ...parts);
@@ -4511,7 +4545,7 @@ function renderGameWhiteboard() {
     sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
     const prompt = el('div', { class: 'game-image-prompt', textContent: promptText });
     prompt.style.setProperty('--board-font-size', `${fontSize}rem`);
-    const slot = createImageSlotElement(selectedAnswers[0], !isSubmitted && selectedAnswers[0] === null, isSubmitted);
+    const slot = createImageSlotElement(selectedAnswers[0], !isSubmitted && selectedAnswers[0] === null, isSubmitted, placedSlot === 0);
     sentence.replaceChildren(el('div', { class: 'game-image-question-wrap' }, prompt, slot));
     return;
   }
@@ -4523,14 +4557,14 @@ function renderGameWhiteboard() {
     parts.push(el('span', { textContent: question.segmentA }));
     plainPieces.push(question.segmentA);
   }
-  parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted));
+  parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted, placedSlot === 0));
   plainPieces.push(selectedAnswers[0] !== null ? parseColoredText(selectedAnswers[0]).text : '＿＿＿');
   if (question.segmentB) {
     parts.push(el('span', { textContent: question.segmentB }));
     plainPieces.push(question.segmentB);
   }
   if (blanksCount === 2) {
-    parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted));
+    parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted, placedSlot === 1));
     plainPieces.push(selectedAnswers[1] !== null ? parseColoredText(selectedAnswers[1]).text : '＿＿＿');
     if (question.segmentC) {
       parts.push(el('span', { textContent: question.segmentC }));
@@ -4600,6 +4634,9 @@ function renderGameView() {
   renderGameWhiteboard();
 
   const { selectedAnswers, isSubmitted, hand } = round;
+  document.querySelector('.game-whiteboard')?.classList.toggle('is-submitted', Boolean(isSubmitted));
+  const shouldAnimateDeal = state.gameLastRenderedDealSeq !== state.gameHandDealSeq;
+  state.gameLastRenderedDealSeq = state.gameHandDealSeq;
   $('game-refresh-question').disabled = isSubmitted;
   $('game-redraw-hand').disabled = isSubmitted;
   $('game-reverse-1').disabled = isSubmitted || (reverse && !media ? !getReverseTextAvailability(getCombinedGamePack()).canOne : false);
@@ -4617,7 +4654,7 @@ function renderGameView() {
   if (handIsImages) {
     cardNodes = hand.map((card, idx) => {
       const loadingHint = el('div', { class: 'img-loading', textContent: '載入中…' });
-      const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, crossOrigin: 'anonymous', loading: 'lazy' });
+      const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, loading: 'lazy' });
       img.addEventListener('load', () => {
         img.classList.add('loaded');
         loadingHint.hidden = true;
@@ -4628,11 +4665,14 @@ function renderGameView() {
       });
       const cardBtn = el('button', {
         type: 'button',
-        class: 'game-answer-card game-image-card',
+        class: `game-answer-card game-image-card${shouldAnimateDeal ? ' dealing' : ''}`,
         disabled: isSubmitted || slotsFull,
       }, loadingHint, img);
+      if (shouldAnimateDeal) cardBtn.style.setProperty('--card-i', String(idx));
       cardBtn.addEventListener('click', () => {
+        const targetSlot = state.gameRound.selectedAnswers.findIndex((a) => a === null);
         if (selectHandAnswer(state.gameRound, idx)) {
+          state.gameJustPlacedSlot = targetSlot;
           savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
           renderGameView();
         }
@@ -4644,10 +4684,11 @@ function renderGameView() {
       const text = media ? String(item) : questionToText(item);
       const cardBtn = el('button', {
         type: 'button',
-        class: 'game-answer-card',
+        class: `game-answer-card${shouldAnimateDeal ? ' dealing' : ''}`,
         disabled: isSubmitted || slotsFull,
         textContent: text,
       });
+      if (shouldAnimateDeal) cardBtn.style.setProperty('--card-i', String(idx));
       const setHover = (on) => {
         if (isSubmitted || slotsFull) return;
         const next = on ? idx : (state.gameHoverHandIndex === idx ? null : state.gameHoverHandIndex);
@@ -4660,7 +4701,9 @@ function renderGameView() {
       cardBtn.addEventListener('focus', () => setHover(true));
       cardBtn.addEventListener('blur', () => setHover(false));
       cardBtn.addEventListener('click', () => {
+        const targetSlot = state.gameRound.selectedAnswers.findIndex((a) => a === null);
         if (selectHandAnswer(state.gameRound, idx)) {
+          state.gameJustPlacedSlot = targetSlot;
           state.gameHoverHandIndex = null;
           savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
           renderGameView();
@@ -4675,11 +4718,14 @@ function renderGameView() {
       if (parsed.color) span.style.color = parsed.color;
       const cardBtn = el('button', {
         type: 'button',
-        class: 'game-answer-card',
+        class: `game-answer-card${shouldAnimateDeal ? ' dealing' : ''}`,
         disabled: isSubmitted || slotsFull,
       }, span);
+      if (shouldAnimateDeal) cardBtn.style.setProperty('--card-i', String(idx));
       cardBtn.addEventListener('click', () => {
+        const targetSlot = state.gameRound.selectedAnswers.findIndex((a) => a === null);
         if (selectHandAnswer(state.gameRound, idx)) {
+          state.gameJustPlacedSlot = targetSlot;
           savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
           renderGameView();
         }
@@ -4737,7 +4783,7 @@ function renderPlayHistoryModal() {
         el('div', { class: 'play-history-sentence', textContent: String(rec.question ?? '') }),
         imgUrl
           ? el('div', { class: 'play-history-img-wrap' },
-              el('img', { src: imgUrl, alt: '答案圖片', class: 'play-history-img', crossOrigin: 'anonymous', loading: 'lazy' }))
+              el('img', { src: imgUrl, alt: '答案圖片', class: 'play-history-img', loading: 'lazy' }))
           : el('span', { class: 'hint', textContent: '（無圖片）' }),
       );
     } else {
@@ -4765,7 +4811,11 @@ function renderPlayHistoryModal() {
     const timeText = rec.timestamp
       ? new Date(rec.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
       : '';
-    const modeTag = isImage ? (rec.reverse ? '簡報反轉・' : '簡報・') : (rec.reverse ? '經典反轉・' : '');
+    const isGif = rec?.packMode === 'gif';
+    const mediaBase = isGif ? '動圖' : '簡報';
+    const modeTag = isImage
+      ? (rec.reverse ? `${mediaBase}反轉・` : `${mediaBase}・`)
+      : (rec.reverse ? '經典反轉・' : '經典・');
     const foot = el('div', { class: 'play-history-foot' },
       el('span', { textContent: `${modeTag}${timeText}` }),
       saveBtn,
@@ -4810,7 +4860,9 @@ function bindGameMode() {
     }
     state.gameRound = null;
     ensureGameRound();
+    bumpHandDeal();
     renderGameView();
+    triggerWhiteboardAnim('refresh');
   });
   $('game-pack-btn').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4841,6 +4893,10 @@ function bindGameMode() {
     if (prevKey !== nextKey) {
       state.gameRound = null;
       ensureGameRound();
+      bumpHandDeal();
+      renderGameView();
+      triggerWhiteboardAnim('refresh');
+      return;
     }
     renderGameView();
   });
@@ -4863,7 +4919,9 @@ function bindGameMode() {
       state.gameReverseCount = count;
       state.gameHoverHandIndex = null;
       ensureGameRound({ forceNew: true });
+      bumpHandDeal();
       renderGameView();
+      triggerWhiteboardAnim('refresh');
     });
   }
   $('game-refresh-question').addEventListener('click', () => {
@@ -4877,6 +4935,7 @@ function bindGameMode() {
       state.gameHoverHandIndex = null;
       savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
       renderGameView();
+      triggerWhiteboardAnim('refresh');
     }
   });
   $('game-redraw-hand').addEventListener('click', () => {
@@ -4889,6 +4948,7 @@ function bindGameMode() {
     if (ok) {
       state.gameHoverHandIndex = null;
       savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
+      bumpHandDeal();
       renderGameView();
     }
   });
@@ -4901,21 +4961,23 @@ function bindGameMode() {
     savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
     updateStorageMeter();
     renderGameView();
+    triggerWhiteboardAnim('submit');
   });
   $('game-next').addEventListener('click', () => {
     ensureGameRound({ forceNew: true });
+    bumpHandDeal();
     renderGameView();
+    triggerWhiteboardAnim('refresh');
   });
   $('game-save-image').addEventListener('click', () => {
     if (!state.gameRound?.isSubmitted) return;
     const records = loadPlayHistory(storage, getGameStorageKey());
-    const matched = records.find((r) => r.id === state.gameRound.lastRecordId) ?? {
-      mode: state.gameRound.mode ?? 'text',
-      question: state.gameRound.question,
-      answers: state.gameRound.selectedAnswers.filter((a) => a !== null),
-      timestamp: Date.now(),
-    };
-    downloadRecordImage(matched);
+    let matched = records.find((r) => r.id === state.gameRound.lastRecordId)
+      ?? buildRoundRecord(state.gameRound, { now: Date.now() });
+    if (matched && !matched.packMode && state.gameMode === 'gif') {
+      matched = { ...matched, packMode: 'gif' };
+    }
+    if (matched) downloadRecordImage(matched);
   });
   $('game-history-btn').addEventListener('click', () => {
     renderPlayHistoryModal();
@@ -4960,12 +5022,11 @@ function collectPreferencesMap() {
 }
 
 function buildBackupPayload() {
-  const appVersion = desktop?.info ? '' : '';
   return createSystemBackup({
     library: state.library,
     playHistory: collectPlayHistoryMap(),
     preferences: collectPreferencesMap(),
-    appVersion: document.body.dataset.version || appVersion,
+    appVersion: document.body.dataset.version || '',
   });
 }
 
@@ -5306,6 +5367,11 @@ async function init() {
   bindHistoryShortcuts();
 
   initDesktop();
+  (window.tauriAppInfo ?? desktop?.info)?.()
+    .then((info) => {
+      if (info?.version) document.body.dataset.version = info.version;
+    })
+    .catch(() => {});
   bindBatchAndPagination();
   bindListEditing();
   bindAddForms();

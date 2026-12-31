@@ -1564,7 +1564,7 @@ export function packToHtmlPreview(pack) {
     const safeUrl = escapeHtml(card?.url ?? '');
     return `      <div class="card ia-card" data-search="${escapeHtml(String(card?.url ?? '').toLowerCase())}">
         <span class="card-no">#${idx + 1}</span>
-        <img src="${safeUrl}" alt="圖片卡 #${idx + 1}" crossorigin="anonymous" loading="lazy">
+        <img src="${safeUrl}" alt="圖片卡 #${idx + 1}" loading="lazy">
       </div>`;
   }).join('\n');
 

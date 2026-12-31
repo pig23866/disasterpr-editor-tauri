@@ -1,12 +1,15 @@
 [package]
 name = "disasterpr-editor-tauri"
-version = "0.1.12"
+version = "0.1.13"
 description = "災難公關卡包編輯器（Tauri 2 + WebView2 輕量桌面版）"
 edition = "2021"
 
 [lib]
 name = "disasterpr_editor_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

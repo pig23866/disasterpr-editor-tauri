@@ -20,9 +20,15 @@
       stats: () => invoke('storage_list_and_stats'),
     };
   }
+  if (!window.tauriAppInfo) {
+    window.tauriAppInfo = () => invoke('desktop_info');
+  }
 
   if (window.desktop) return;
-  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+  const isMobileDevice =
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (isMobileDevice) return;
 
   window.desktop = {
     info: () => invoke('desktop_info'),

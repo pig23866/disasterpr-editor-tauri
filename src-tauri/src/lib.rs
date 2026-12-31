@@ -663,7 +663,7 @@ fn storage_key_to_filename(key: &str) -> Result<String, String> {
     if key.is_empty() || key.len() > 200 {
         return Err("儲存鍵名稱長度不合法".into());
     }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-')) {
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-' | ',')) {
         return Err("儲存鍵名稱包含不允許的字元".into());
     }
     if key.contains("..") {

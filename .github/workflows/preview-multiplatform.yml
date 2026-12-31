@@ -248,8 +248,70 @@ jobs:
       - name: Ensure xcodegen is installed
         run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
+      - name: Stage frontend assets
+        run: node scripts/stage-web.mjs
+
       - name: Initialize Tauri iOS project
         run: npx -y @tauri-apps/cli@2 ios init --ci
+
+      - name: Compile Rust staticlib for iOS arm64
+        shell: bash
+        run: |
+          export TAURI_IOS_PROJECT_PATH="$PWD/src-tauri/gen/apple"
+          export CARGO_PROFILE_RELEASE_STRIP=false
+          cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features custom-protocol
+
+      - name: Stage prebuilt staticlib & regenerate Xcode project
+        shell: bash
+        run: |
+          LIB_SRC="src-tauri/target/aarch64-apple-ios/release/libdisasterpr_editor_lib.a"
+          echo "Checking prebuilt staticlib: $LIB_SRC"
+          ls -lh "$LIB_SRC"
+          test -f "$LIB_SRC"
+
+          mkdir -p \
+            src-tauri/gen/apple/Externals/arm64/release \
+            src-tauri/gen/apple/Externals/arm64/debug \
+            src-tauri/gen/apple/Externals/arm64/Release \
+            src-tauri/gen/apple/Externals/arm64/Debug
+          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/release/libapp.a
+          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/debug/libapp.a
+          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/Release/libapp.a
+          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/Debug/libapp.a
+
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const ymlPath = 'src-tauri/gen/apple/project.yml';
+          let yml = fs.readFileSync(ymlPath, 'utf8');
+          const orig = yml;
+          // Replace Tauri xcode-script build phase so Xcode links prebuilt libapp.a directly
+          yml = yml.replace(/^(\s*script:\s*).*xcode-script.*$/gm, '$1echo "Using prebuilt libapp.a"');
+          yml = yml.replace(/^([ \t]*).*xcode-script.*$/gm, '$1echo "Using prebuilt libapp.a"');
+          if (yml !== orig) {
+            console.log('Patched xcode-script phase in project.yml');
+            fs.writeFileSync(ymlPath, yml, 'utf8');
+          } else {
+            console.log('No inline xcode-script match found; showing script lines:');
+            for (const line of yml.split(/\r?\n/)) {
+              if (/script|xcode|Externals|assets/i.test(line)) console.log('  ' + line);
+            }
+          }
+          const extMatches = [...yml.matchAll(/Externals\/[^\s"'`)]+\.a/g)].map((m) => m[0]);
+          for (const rel of new Set(extMatches)) {
+            const dst = path.join('src-tauri/gen/apple', rel);
+            fs.mkdirSync(path.dirname(dst), { recursive: true });
+            fs.copyFileSync('src-tauri/target/aarch64-apple-ios/release/libdisasterpr_editor_lib.a', dst);
+            console.log('Staged staticlib to', dst);
+          }
+          const assetsDir = 'src-tauri/gen/apple/assets';
+          if (fs.existsSync(assetsDir) && fs.readdirSync(assetsDir).length === 0) {
+            fs.cpSync('dist-web', assetsDir, { recursive: true });
+            console.log('Copied dist-web/ to', assetsDir);
+          }
+          EOF
+
+          xcodegen generate --spec src-tauri/gen/apple/project.yml --project src-tauri/gen/apple
 
       - name: Build unsigned iOS app & package IPA
         shell: bash
@@ -257,8 +319,10 @@ jobs:
           PROJECT=$(find src-tauri/gen/apple -maxdepth 2 -name '*.xcodeproj' | head -n 1)
           echo "Found Xcode project: $PROJECT"
           test -n "$PROJECT"
-          SCHEME=$(xcodebuild -list -project "$PROJECT" -json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const s=d.project.schemes.find(x=>/iOS/i.test(x))||d.project.schemes[0]; console.log(s||'');")
-          echo "Using scheme: $SCHEME"
+          META=$(xcodebuild -list -project "$PROJECT" -json)
+          SCHEME=$(printf '%s' "$META" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const s=d.project.schemes.find(x=>/iOS/i.test(x))||d.project.schemes[0]; console.log(s||'');")
+          CONFIG=$(printf '%s' "$META" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const c=d.project.configurations.find(x=>/^release$/i.test(x))||d.project.configurations[0]||'release'; console.log(c);")
+          echo "Using scheme: $SCHEME, configuration: $CONFIG"
           test -n "$SCHEME"
 
           BUILD_DIR="$PWD/ios-build"
@@ -266,12 +330,14 @@ jobs:
           xcodebuild \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
-            -configuration Release \
+            -configuration "$CONFIG" \
             -sdk iphoneos \
             -arch arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=NO \
             CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
             build
 
