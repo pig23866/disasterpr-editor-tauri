@@ -112,6 +112,9 @@ import {
   savePlaySession,
   renderRecordToDataUrl,
   renderImageRecordToDataUrl,
+  combinePlayablePacks,
+  gameSelectionKey,
+  computeWhiteboardFontSize,
 } from './game.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
@@ -148,6 +151,9 @@ const state = {
     'image-answers': new Set(),
   },
   gameMode: 'text',
+  gameSelectedPackIds: [],
+  gamePopoverMode: 'text',
+  gamePopoverDraftIds: [],
   gameRound: null,
   /**
    * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
@@ -3862,12 +3868,72 @@ function getSessionStore() {
   }
 }
 
+function playableEntriesForMode(mode) {
+  return state.library.entries.filter((e) =>
+    mode === 'image' ? isImagePack(e.pack) && isImagePackPlayable(e.pack) : !isImagePack(e.pack) && isTextPackPlayable(e.pack),
+  );
+}
+
+function syncGameSelection() {
+  const validForMode = (mode) => new Set(playableEntriesForMode(mode).map((e) => e.id));
+  let validIds = validForMode(state.gameMode);
+  state.gameSelectedPackIds = (state.gameSelectedPackIds ?? []).filter((id) => validIds.has(id));
+  if (state.gameSelectedPackIds.length > 0) return true;
+
+  // 若目前模式下已無選中卡包，優先嘗試目前編輯中的卡包
+  if (isPackPlayable(state.pack)) {
+    state.gameMode = resolvePreferredGameMode(state.pack);
+    state.gameSelectedPackIds = [state.entry.id];
+    return true;
+  }
+  const sameMode = playableEntriesForMode(state.gameMode);
+  if (sameMode.length > 0) {
+    state.gameSelectedPackIds = [sameMode[0].id];
+    return true;
+  }
+  const fallbackMode = state.gameMode === 'image' ? 'text' : 'image';
+  const fallbackEntries = playableEntriesForMode(fallbackMode);
+  if (fallbackEntries.length > 0) {
+    state.gameMode = fallbackMode;
+    state.gameSelectedPackIds = [fallbackEntries[0].id];
+    return true;
+  }
+  return false;
+}
+
+function getSelectedGameEntries() {
+  const idSet = new Set(state.gameSelectedPackIds);
+  return state.library.entries.filter((e) =>
+    idSet.has(e.id) &&
+    (state.gameMode === 'image' ? isImagePack(e.pack) && isImagePackPlayable(e.pack) : !isImagePack(e.pack) && isTextPackPlayable(e.pack)),
+  );
+}
+
+function getCombinedGamePack() {
+  return combinePlayablePacks(getSelectedGameEntries().map((e) => e.pack), state.gameMode);
+}
+
+function getGameStorageKey() {
+  return gameSelectionKey(state.gameMode, state.gameSelectedPackIds);
+}
+
+function getGamePackLabel() {
+  const entries = getSelectedGameEntries();
+  if (entries.length === 1) return packDisplayName(entries[0].pack);
+  if (entries.length > 1) return `${entries.length} 個卡包合集`;
+  return packDisplayName(state.pack);
+}
+
 function ensureGameRound({ forceNew = false } = {}) {
-  const entryId = state.entry.id;
-  const mode = resolvePreferredGameMode(state.pack, state.gameMode);
-  state.gameMode = mode;
+  if (!syncGameSelection()) {
+    state.gameRound = null;
+    return null;
+  }
+  const storageKey = getGameStorageKey();
+  const combinedPack = getCombinedGamePack();
+  const mode = state.gameMode;
   if (!forceNew) {
-    const saved = loadPlaySession(getSessionStore(), entryId);
+    const saved = loadPlaySession(getSessionStore(), storageKey);
     if (saved && (saved.mode ?? 'text') === mode) {
       state.gameRound = saved;
       return saved;
@@ -3875,33 +3941,35 @@ function ensureGameRound({ forceNew = false } = {}) {
   }
   const prevQuestion = state.gameRound?.mode === mode ? state.gameRound.question : null;
   state.gameRound = mode === 'image'
-    ? createImageRoundState(state.pack, { prevQuestion })
-    : createRoundState(state.pack, { prevQuestion });
-  savePlaySession(getSessionStore(), entryId, state.gameRound);
+    ? createImageRoundState(combinedPack, { prevQuestion })
+    : createRoundState(combinedPack, { prevQuestion });
+  savePlaySession(getSessionStore(), storageKey, state.gameRound);
   return state.gameRound;
 }
 
 function openGameView() {
-  if (!isPackPlayable(state.pack)) {
-    const playable = state.library.entries.find((e) => isPackPlayable(e.pack));
-    if (!playable) {
-      toast('目前卡包的卡牌不足（文字模式需至少 1 題＋1 答；圖片模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
-      return;
+  if (isPackPlayable(state.pack)) {
+    state.gameMode = resolvePreferredGameMode(state.pack);
+    if (!state.gameSelectedPackIds.includes(state.entry.id)) {
+      state.gameSelectedPackIds = [state.entry.id];
     }
-    switchPack(playable.id);
+  } else if (!syncGameSelection()) {
+    toast('目前沒有可試玩的卡包（一般模式需至少 1 題＋1 答；圖片模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
+    return;
   }
-  state.gameMode = resolvePreferredGameMode(state.pack, state.gameMode);
   state.view = 'game';
   document.querySelector('.layout').hidden = true;
   document.querySelector('.footer').hidden = true;
   $('game-view').hidden = false;
   $('btn-play').textContent = '✎ 返回編輯器';
   $('btn-play').classList.add('active');
+  closeGamePackPopover();
   ensureGameRound();
   renderGameView();
 }
 
 function closeGameView() {
+  closeGamePackPopover();
   state.view = 'editor';
   $('game-view').hidden = true;
   document.querySelector('.layout').hidden = false;
@@ -3915,18 +3983,96 @@ function toggleGameView() {
   else openGameView();
 }
 
-function renderGamePackSelect() {
-  const select = $('game-pack-select');
-  select.replaceChildren(...state.library.entries.map((e) => {
-    const playable = isPackPlayable(e.pack);
-    const modeTag = isImagePack(e.pack) ? '[圖片]' : '[一般]';
-    return el('option', {
-      value: e.id,
-      disabled: !playable,
-      textContent: `${modeTag} ${packDisplayName(e.pack)}（${packCountsText(e.pack)}）${playable ? '' : ' — 卡牌不足'}`,
-    });
-  }));
-  select.value = state.entry.id;
+function closeGamePackPopover() {
+  const pop = $('game-pack-popover');
+  const btn = $('game-pack-btn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function openGamePackPopover() {
+  state.gamePopoverMode = state.gameMode;
+  state.gamePopoverDraftIds = [...state.gameSelectedPackIds];
+  renderGamePackPopover();
+  $('game-pack-popover').hidden = false;
+  $('game-pack-btn').setAttribute('aria-expanded', 'true');
+}
+
+function toggleGamePackPopover() {
+  if ($('game-pack-popover').hidden) openGamePackPopover();
+  else closeGamePackPopover();
+}
+
+function renderGamePackPopover() {
+  const mode = state.gamePopoverMode;
+  const textPlayable = playableEntriesForMode('text');
+  const imagePlayable = playableEntriesForMode('image');
+  $('game-mode-text').setAttribute('aria-selected', String(mode === 'text'));
+  $('game-mode-image').setAttribute('aria-selected', String(mode === 'image'));
+  $('game-mode-text').disabled = textPlayable.length === 0;
+  $('game-mode-image').disabled = imagePlayable.length === 0;
+
+  const entries = state.library.entries.filter((e) =>
+    mode === 'image' ? isImagePack(e.pack) : !isImagePack(e.pack),
+  );
+  const draftSet = new Set(state.gamePopoverDraftIds);
+  const list = $('game-pack-list');
+
+  if (!entries.length) {
+    list.replaceChildren(el('p', {
+      class: 'game-pack-empty',
+      textContent: mode === 'image' ? '目前沒有圖片模式卡包' : '目前沒有一般文字卡包',
+    }));
+  } else {
+    list.replaceChildren(...entries.map((e) => {
+      const playable = mode === 'image' ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack);
+      const cb = el('input', {
+        type: 'checkbox',
+        checked: playable && draftSet.has(e.id),
+        disabled: !playable,
+      });
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          if (!state.gamePopoverDraftIds.includes(e.id)) state.gamePopoverDraftIds.push(e.id);
+        } else {
+          state.gamePopoverDraftIds = state.gamePopoverDraftIds.filter((id) => id !== e.id);
+        }
+        updateGamePopoverSummary();
+      });
+      return el('label', { class: `game-pack-option${playable ? '' : ' disabled'}` },
+        el('span', { class: 'game-pack-option-left' },
+          cb,
+          el('span', { class: 'game-pack-option-name', textContent: packDisplayName(e.pack) })),
+        el('span', { class: 'game-pack-option-meta', textContent: playable ? packCountsText(e.pack) : '卡牌不足' }),
+      );
+    }));
+  }
+  updateGamePopoverSummary();
+}
+
+function updateGamePopoverSummary() {
+  const mode = state.gamePopoverMode;
+  const playableIds = new Set(playableEntriesForMode(mode).map((e) => e.id));
+  const selectedIds = state.gamePopoverDraftIds.filter((id) => playableIds.has(id));
+  const selectedPacks = state.library.entries
+    .filter((e) => selectedIds.includes(e.id))
+    .map((e) => e.pack);
+  const combined = combinePlayablePacks(selectedPacks, mode);
+  const countText = mode === 'image'
+    ? `${combined.imageQuestions.length} 情・${combined.imageAnswers.length} 圖`
+    : `${combined.questions.length} 題・${combined.answers.length} 答`;
+  $('game-pack-summary').textContent = selectedIds.length
+    ? `已選 ${selectedIds.length} 包・${countText}`
+    : '請至少選擇 1 個卡包';
+  $('game-pack-apply').disabled = selectedIds.length === 0;
+}
+
+function renderGamePackButton() {
+  const count = state.gameSelectedPackIds.length;
+  const modeText = state.gameMode === 'image' ? '圖片' : '一般';
+  $('game-title').textContent = count > 1
+    ? `📦 選卡包 (${count}・${modeText})`
+    : `📦 ${getGamePackLabel()}`;
 }
 
 function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
@@ -3943,7 +4089,7 @@ function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
     if (!isSubmitted) {
       node.addEventListener('click', () => {
         if (removeSlotAnswer(state.gameRound, slotIndex)) {
-          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+          savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
           renderGameView();
         }
       });
@@ -3952,7 +4098,7 @@ function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
   }
   return el('span', {
     class: `game-slot ${isActive ? 'empty-active' : 'empty-waiting'}`,
-    textContent: isActive ? '請選擇卡牌' : '等待填空',
+    textContent: isActive ? '請選卡' : '＿＿',
   });
 }
 
@@ -3968,7 +4114,7 @@ function createImageSlotElement(card, isActive, isSubmitted) {
     if (!isSubmitted) {
       node.addEventListener('click', () => {
         if (removeSlotAnswer(state.gameRound, 0)) {
-          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+          savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
           renderGameView();
         }
       });
@@ -3977,20 +4123,20 @@ function createImageSlotElement(card, isActive, isSubmitted) {
   }
   return el('span', {
     class: `game-slot game-image-slot ${isActive ? 'empty-active' : 'empty-waiting'}`,
-    textContent: isActive ? '請選擇圖片卡' : '等待填空',
+    textContent: isActive ? '點擊下方圖片卡填入' : '等待填空',
   });
 }
 
 function renderGameView() {
   if (state.view !== 'game') return;
-  renderGamePackSelect();
+  syncGameSelection();
+  renderGamePackButton();
 
-  const mode = resolvePreferredGameMode(state.pack);
-  state.gameMode = mode;
-  $('game-question-heading').textContent = mode === 'image' ? '情境卡' : '題目卡';
-  $('game-refresh-question').textContent = mode === 'image' ? '↻ 更換情境' : '↻ 更換題目';
+  const mode = state.gameMode;
+  $('game-refresh-question').textContent = mode === 'image' ? '↻ 換情境' : '↻ 換題';
 
-  const historyRecords = loadPlayHistory(storage, state.entry.id);
+  const storageKey = getGameStorageKey();
+  const historyRecords = loadPlayHistory(storage, storageKey);
   $('game-history-count').textContent = historyRecords.length;
 
   const round = state.gameRound && (state.gameRound.mode ?? 'text') === mode
@@ -3998,9 +4144,15 @@ function renderGameView() {
     : ensureGameRound();
   const sentence = $('game-sentence');
   const handWrap = $('game-hand');
+  const handTop = $('game-hand-top');
+  const handBottom = $('game-hand-bottom');
   if (!round || round.question === null || round.question === undefined) {
-    sentence.replaceChildren(el('span', { textContent: '卡牌不足，請先返回編輯器新增卡牌！' }));
-    handWrap.replaceChildren();
+    sentence.style.setProperty('--board-font-size', '1.6rem');
+    sentence.replaceChildren(el('span', { textContent: '卡牌不足，請點擊「選卡包」或返回編輯器新增卡牌！' }));
+    handTop.replaceChildren();
+    handBottom.replaceChildren();
+    handTop.hidden = true;
+    handBottom.hidden = true;
     handWrap.classList.remove('game-image-hand');
     $('game-submit').hidden = false;
     $('game-submit').disabled = true;
@@ -4011,20 +4163,38 @@ function renderGameView() {
 
   const { question, blanksCount, selectedAnswers, isSubmitted, hand } = round;
   if (mode === 'image') {
-    const prompt = el('div', { class: 'game-image-prompt', textContent: String(question) });
+    const promptText = String(question);
+    const fontSize = computeWhiteboardFontSize(promptText, { isImage: true });
+    sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
+    const prompt = el('div', { class: 'game-image-prompt', textContent: promptText });
+    prompt.style.setProperty('--board-font-size', `${fontSize}rem`);
     const slot = createImageSlotElement(selectedAnswers[0], !isSubmitted && selectedAnswers[0] === null, isSubmitted);
     sentence.replaceChildren(el('div', { class: 'game-image-question-wrap' }, prompt, slot));
     handWrap.classList.add('game-image-hand');
   } else {
     const firstEmpty = selectedAnswers.findIndex((a) => a === null);
     const parts = [];
-    if (question.segmentA) parts.push(el('span', { textContent: question.segmentA }));
+    const plainPieces = [];
+    if (question.segmentA) {
+      parts.push(el('span', { textContent: question.segmentA }));
+      plainPieces.push(question.segmentA);
+    }
     parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted));
-    if (question.segmentB) parts.push(el('span', { textContent: question.segmentB }));
+    plainPieces.push(selectedAnswers[0] !== null ? parseColoredText(selectedAnswers[0]).text : '＿＿＿');
+    if (question.segmentB) {
+      parts.push(el('span', { textContent: question.segmentB }));
+      plainPieces.push(question.segmentB);
+    }
     if (blanksCount === 2) {
       parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted));
-      if (question.segmentC) parts.push(el('span', { textContent: question.segmentC }));
+      plainPieces.push(selectedAnswers[1] !== null ? parseColoredText(selectedAnswers[1]).text : '＿＿＿');
+      if (question.segmentC) {
+        parts.push(el('span', { textContent: question.segmentC }));
+        plainPieces.push(question.segmentC);
+      }
     }
+    const fontSize = computeWhiteboardFontSize(plainPieces.join(''), { isImage: false });
+    sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
     sentence.replaceChildren(...parts);
     handWrap.classList.remove('game-image-hand');
   }
@@ -4036,64 +4206,74 @@ function renderGameView() {
   $('game-next').hidden = !isSubmitted;
   $('game-save-image').hidden = !isSubmitted;
 
-  $('game-hand-count').textContent = hand.length;
   const slotsFull = selectedAnswers.every((a) => a !== null);
+  const cardNodes = mode === 'image'
+    ? hand.map((card, idx) => {
+        const loadingHint = el('div', { class: 'img-loading', textContent: '載入中…' });
+        const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, crossOrigin: 'anonymous', loading: 'lazy' });
+        img.addEventListener('load', () => {
+          img.classList.add('loaded');
+          loadingHint.hidden = true;
+        });
+        img.addEventListener('error', () => {
+          loadingHint.hidden = false;
+          loadingHint.textContent = '載入失敗';
+        });
+        const cardBtn = el('button', {
+          type: 'button',
+          class: 'game-answer-card game-image-card',
+          disabled: isSubmitted || slotsFull,
+        }, loadingHint, img);
+        cardBtn.addEventListener('click', () => {
+          if (selectHandAnswer(state.gameRound, idx)) {
+            savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
+            renderGameView();
+          }
+        });
+        return cardBtn;
+      })
+    : hand.map((ans, idx) => {
+        const parsed = parseColoredText(ans);
+        const span = el('span', { textContent: parsed.text });
+        if (parsed.color) span.style.color = parsed.color;
+        const cardBtn = el('button', {
+          type: 'button',
+          class: 'game-answer-card',
+          disabled: isSubmitted || slotsFull,
+        }, span);
+        cardBtn.addEventListener('click', () => {
+          if (selectHandAnswer(state.gameRound, idx)) {
+            savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
+            renderGameView();
+          }
+        });
+        return cardBtn;
+      });
 
-  if (mode === 'image') {
-    handWrap.replaceChildren(...hand.map((card, idx) => {
-      const loadingHint = el('div', { class: 'img-loading', textContent: '載入中…' });
-      const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, crossOrigin: 'anonymous', loading: 'lazy' });
-      img.addEventListener('load', () => {
-        img.classList.add('loaded');
-        loadingHint.hidden = true;
-      });
-      img.addEventListener('error', () => {
-        loadingHint.hidden = false;
-        loadingHint.textContent = '載入失敗';
-      });
-      const cardBtn = el('button', {
-        type: 'button',
-        class: 'game-answer-card game-image-card',
-        disabled: isSubmitted || slotsFull,
-      }, loadingHint, img);
-      cardBtn.addEventListener('click', () => {
-        if (selectHandAnswer(state.gameRound, idx)) {
-          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
-          renderGameView();
-        }
-      });
-      return cardBtn;
-    }));
+  // 雙排重疊手牌：超過 5 張時上排放 5 張、下排最多 6 張；5 張以內直接靠底排
+  if (cardNodes.length > 5) {
+    handTop.hidden = false;
+    handBottom.hidden = false;
+    handTop.replaceChildren(...cardNodes.slice(0, 5));
+    handBottom.replaceChildren(...cardNodes.slice(5));
   } else {
-    handWrap.replaceChildren(...hand.map((ans, idx) => {
-      const parsed = parseColoredText(ans);
-      const span = el('span', { textContent: parsed.text });
-      if (parsed.color) span.style.color = parsed.color;
-      const cardBtn = el('button', {
-        type: 'button',
-        class: 'game-answer-card',
-        disabled: isSubmitted || slotsFull,
-      }, span);
-      cardBtn.addEventListener('click', () => {
-        if (selectHandAnswer(state.gameRound, idx)) {
-          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
-          renderGameView();
-        }
-      });
-      return cardBtn;
-    }));
+    handTop.hidden = true;
+    handTop.replaceChildren();
+    handBottom.hidden = cardNodes.length === 0;
+    handBottom.replaceChildren(...cardNodes);
   }
 }
 
 async function downloadRecordImage(record) {
   try {
+    const label = getGamePackLabel();
     const isImage = record?.mode === 'image' || typeof record?.question === 'string';
     const dataUrl = isImage
-      ? await renderImageRecordToDataUrl(record, { packLabel: packDisplayName(state.pack) })
-      : renderRecordToDataUrl(record, { packLabel: packDisplayName(state.pack) });
+      ? await renderImageRecordToDataUrl(record, { packLabel: label })
+      : renderRecordToDataUrl(record, { packLabel: label });
     const a = el('a', {
       href: dataUrl,
-      download: `填空派對-${safeFilename(state.pack.label)}-${record.timestamp || Date.now()}.jpg`,
+      download: `填空派對-${safeFilename(label)}-${record.timestamp || Date.now()}.jpg`,
     });
     document.body.append(a);
     a.click();
@@ -4105,7 +4285,9 @@ async function downloadRecordImage(record) {
 }
 
 function renderPlayHistoryModal() {
-  const records = loadPlayHistory(storage, state.entry.id);
+  const storageKey = getGameStorageKey();
+  const records = loadPlayHistory(storage, storageKey);
+  $('dlg-play-history-title').textContent = `試玩歷史紀錄 — ${getGamePackLabel()}`;
   $('play-history-empty').hidden = records.length > 0;
   $('play-history-clear').disabled = records.length === 0;
   $('play-history-list').replaceChildren(...records.map((rec) => {
@@ -4156,37 +4338,88 @@ function renderPlayHistoryModal() {
 function bindGameMode() {
   $('btn-play').addEventListener('click', toggleGameView);
   $('game-back').addEventListener('click', closeGameView);
-  $('game-pack-select').addEventListener('change', (e) => {
-    switchPack(e.target.value);
-    state.gameRound = null;
-    state.gameMode = resolvePreferredGameMode(state.pack);
-    ensureGameRound();
+  $('game-pack-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleGamePackPopover();
+  });
+  $('game-pack-close').addEventListener('click', closeGamePackPopover);
+  $('game-mode-text').addEventListener('click', () => {
+    if (state.gamePopoverMode === 'text') return;
+    state.gamePopoverMode = 'text';
+    const available = playableEntriesForMode('text').map((e) => e.id);
+    state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
+    renderGamePackPopover();
+  });
+  $('game-mode-image').addEventListener('click', () => {
+    if (state.gamePopoverMode === 'image') return;
+    state.gamePopoverMode = 'image';
+    const available = playableEntriesForMode('image').map((e) => e.id);
+    state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
+    renderGamePackPopover();
+  });
+  $('game-pack-select-all').addEventListener('click', () => {
+    state.gamePopoverDraftIds = playableEntriesForMode(state.gamePopoverMode).map((e) => e.id);
+    renderGamePackPopover();
+  });
+  $('game-pack-select-one').addEventListener('click', () => {
+    const available = playableEntriesForMode(state.gamePopoverMode).map((e) => e.id);
+    state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
+    renderGamePackPopover();
+  });
+  $('game-pack-apply').addEventListener('click', () => {
+    const mode = state.gamePopoverMode;
+    const validIds = new Set(playableEntriesForMode(mode).map((e) => e.id));
+    const nextIds = [...new Set(state.gamePopoverDraftIds.filter((id) => validIds.has(id)))];
+    if (!nextIds.length) return;
+    const prevKey = getGameStorageKey();
+    const nextKey = gameSelectionKey(mode, nextIds);
+    state.gameMode = mode;
+    state.gameSelectedPackIds = nextIds;
+    closeGamePackPopover();
+    if (prevKey !== nextKey) {
+      state.gameRound = null;
+      ensureGameRound();
+    }
     renderGameView();
   });
+  document.addEventListener('click', (e) => {
+    const pop = $('game-pack-popover');
+    if (pop && !pop.hidden && !e.target.closest('.game-pack-anchor')) {
+      closeGamePackPopover();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('game-pack-popover').hidden) {
+      closeGamePackPopover();
+    }
+  });
   $('game-refresh-question').addEventListener('click', () => {
+    const combinedPack = getCombinedGamePack();
     const ok = state.gameMode === 'image'
-      ? refreshImageRoundQuestion(state.gameRound, state.pack)
-      : refreshRoundQuestion(state.gameRound, state.pack);
+      ? refreshImageRoundQuestion(state.gameRound, combinedPack)
+      : refreshRoundQuestion(state.gameRound, combinedPack);
     if (ok) {
-      savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+      savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
       renderGameView();
     }
   });
   $('game-redraw-hand').addEventListener('click', () => {
+    const combinedPack = getCombinedGamePack();
     const ok = state.gameMode === 'image'
-      ? redrawImageRoundHand(state.gameRound, state.pack)
-      : redrawRoundHand(state.gameRound, state.pack);
+      ? redrawImageRoundHand(state.gameRound, combinedPack)
+      : redrawRoundHand(state.gameRound, combinedPack);
     if (ok) {
-      savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+      savePlaySession(getSessionStore(), getGameStorageKey(), state.gameRound);
       renderGameView();
     }
   });
   $('game-submit').addEventListener('click', () => {
     const record = submitRound(state.gameRound);
     if (!record) return;
-    const prev = loadPlayHistory(storage, state.entry.id);
-    savePlayHistory(storage, state.entry.id, [record, ...prev]);
-    savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+    const key = getGameStorageKey();
+    const prev = loadPlayHistory(storage, key);
+    savePlayHistory(storage, key, [record, ...prev]);
+    savePlaySession(getSessionStore(), key, state.gameRound);
     updateStorageMeter();
     renderGameView();
   });
@@ -4196,7 +4429,7 @@ function bindGameMode() {
   });
   $('game-save-image').addEventListener('click', () => {
     if (!state.gameRound?.isSubmitted) return;
-    const records = loadPlayHistory(storage, state.entry.id);
+    const records = loadPlayHistory(storage, getGameStorageKey());
     const matched = records.find((r) => r.id === state.gameRound.lastRecordId) ?? {
       mode: state.gameRound.mode ?? 'text',
       question: state.gameRound.question,
@@ -4210,8 +4443,8 @@ function bindGameMode() {
     $('dlg-play-history').showModal();
   });
   $('play-history-clear').addEventListener('click', () => {
-    if (!confirm(`確定要清空「${packDisplayName(state.pack)}」的試玩歷史紀錄嗎？`)) return;
-    savePlayHistory(storage, state.entry.id, []);
+    if (!confirm(`確定要清空「${getGamePackLabel()}」的試玩歷史紀錄嗎？`)) return;
+    savePlayHistory(storage, getGameStorageKey(), []);
     updateStorageMeter();
     renderPlayHistoryModal();
     renderGameView();

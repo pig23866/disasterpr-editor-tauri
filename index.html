@@ -286,39 +286,61 @@
   </main>
   </div>
 
-  <!-- 填空派對：單人試玩模式 -->
+  <!-- 填空派對：單人試玩模式（簡化白板＋雙排手牌） -->
   <section class="game-view" id="game-view" aria-labelledby="game-title" hidden>
-    <div class="game-container">
-      <div class="card game-toolbar">
-        <button type="button" id="game-back">← 返回編輯器</button>
-        <div class="game-pack-picker">
-          <label for="game-pack-select" id="game-title">試玩卡包：</label>
-          <select id="game-pack-select"></select>
+    <div class="game-stage">
+      <!-- 角落極簡工具列 -->
+      <div class="game-hud">
+        <div class="game-hud-group">
+          <button type="button" id="game-back" class="game-hud-btn">← 返回</button>
+          <div class="game-pack-anchor">
+            <button type="button" id="game-pack-btn" class="game-hud-btn" aria-expanded="false" aria-controls="game-pack-popover">
+              <span id="game-title">選卡包 (0)</span>
+            </button>
+            <div id="game-pack-popover" class="game-pack-popover" role="dialog" aria-label="選擇試玩卡包" hidden>
+              <div class="game-popover-head">
+                <div class="game-mode-tabs" role="tablist" aria-label="試玩模式">
+                  <button type="button" id="game-mode-text" role="tab" aria-selected="true">一般文字</button>
+                  <button type="button" id="game-mode-image" role="tab" aria-selected="false">圖片模式</button>
+                </div>
+                <button type="button" id="game-pack-close" class="game-popover-close" aria-label="關閉">✕</button>
+              </div>
+              <div class="game-popover-quick">
+                <button type="button" id="game-pack-select-all">全選</button>
+                <button type="button" id="game-pack-select-one">只選目前</button>
+              </div>
+              <div id="game-pack-list" class="game-pack-list"></div>
+              <div class="game-popover-foot">
+                <span id="game-pack-summary">已選 0 包</span>
+                <button type="button" id="game-pack-apply" class="game-hud-btn primary">套用</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <button type="button" id="game-history-btn">🕒 歷史紀錄 <span class="badge" id="game-history-count">0</span></button>
+
+        <div class="game-hud-group">
+          <button type="button" id="game-save-image" class="game-hud-btn cam" title="儲存本回合造句圖片" hidden>📷 存圖</button>
+          <button type="button" id="game-history-btn" class="game-hud-btn">🕒 紀錄 <span class="badge" id="game-history-count">0</span></button>
+        </div>
       </div>
 
-      <div class="card game-question-card">
-        <div class="game-card-accent"></div>
-        <div class="game-section-head">
-          <h3 id="game-question-heading">題目卡</h3>
-          <button type="button" id="game-refresh-question">↻ 更換題目</button>
+      <!-- 中央白板主舞台 -->
+      <div class="game-whiteboard">
+        <div class="game-board-actions">
+          <button type="button" id="game-refresh-question" class="game-hud-btn compact">↻ 換題</button>
+          <button type="button" id="game-redraw-hand" class="game-hud-btn compact">↻ 重抽</button>
+          <button type="button" id="game-submit" class="game-hud-btn compact primary" disabled>✓ 提交</button>
+          <button type="button" id="game-next" class="game-hud-btn compact primary" hidden>下一題 →</button>
         </div>
         <div class="game-sentence" id="game-sentence" aria-live="polite"></div>
       </div>
 
-      <div class="game-actions">
-        <button type="button" id="game-submit" class="primary game-cta" disabled>✓ 確認提交</button>
-        <button type="button" id="game-next" class="primary game-cta" hidden>下一題 →</button>
-        <button type="button" id="game-save-image" hidden>⬇ 儲存為圖片</button>
-      </div>
-
-      <div class="game-hand-wrap">
-        <div class="game-section-head">
-          <h3>你的手牌 <span class="badge" id="game-hand-count">0</span></h3>
-          <button type="button" id="game-redraw-hand">↻ 重抽手牌</button>
+      <!-- 底部雙排重疊手牌（上 5 張＋下 6 張，共 11 張） -->
+      <div class="game-hand-stage">
+        <div class="game-hand" id="game-hand" aria-label="你的手牌">
+          <div class="game-hand-row game-hand-row-top" id="game-hand-top"></div>
+          <div class="game-hand-row game-hand-row-bottom" id="game-hand-bottom"></div>
         </div>
-        <div class="game-hand" id="game-hand"></div>
       </div>
     </div>
   </section>

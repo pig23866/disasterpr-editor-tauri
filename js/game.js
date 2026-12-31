@@ -4,7 +4,7 @@
  * 核心回合與歷史邏輯不依賴 DOM，可在 Node.js 測試；
  * `renderRecordToDataUrl` 使用瀏覽器 Canvas 2D API 繪製高解析度分享圖片（無需外部套件，亦不受外部字型 CORS 影響）。
  */
-import { questionBlankCount, questionKey, parseColoredText } from './cardpack.js';
+import { answerKey, imageAnswerKey, imageQuestionKey, questionBlankCount, questionKey, parseColoredText } from './cardpack.js';
 
 export const HAND_SIZE = 11;
 export const PLAY_HISTORY_PREFIX = 'disasterpr-editor:play-history:';
@@ -313,6 +313,108 @@ export function canSubmitRound(round) {
     round.selectedAnswers.length === round.blanksCount &&
     round.selectedAnswers.every((a) => a !== null),
   );
+}
+
+/**
+ * 將多個同模式卡包合併為單一可試玩虛擬卡包（自動去重，不修改原卡包）。
+ * @param {object[]} packs
+ * @param {'text'|'image'} mode
+ */
+export function combinePlayablePacks(packs, mode = 'text') {
+  const list = Array.isArray(packs) ? packs.filter(Boolean) : [];
+  if (mode === 'image') {
+    const seenQ = new Set();
+    const seenA = new Set();
+    const imageQuestions = [];
+    const imageAnswers = [];
+    for (const p of list) {
+      for (const q of p.imageQuestions ?? []) {
+        const key = imageQuestionKey(q);
+        if (!key || seenQ.has(key)) continue;
+        seenQ.add(key);
+        imageQuestions.push(q);
+      }
+      for (const card of p.imageAnswers ?? []) {
+        const key = imageAnswerKey(card);
+        if (!key || seenA.has(key)) continue;
+        seenA.add(key);
+        imageAnswers.push(structuredClone(card));
+      }
+    }
+    return {
+      mode: 'image',
+      label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個圖片卡包`,
+      questions: [],
+      answers: [],
+      imageQuestions,
+      imageAnswers,
+    };
+  }
+
+  const seenQ = new Set();
+  const seenA = new Set();
+  const questions = [];
+  const answers = [];
+  for (const p of list) {
+    for (const q of p.questions ?? []) {
+      const key = questionKey(q);
+      if (seenQ.has(key)) continue;
+      seenQ.add(key);
+      questions.push(structuredClone(q));
+    }
+    for (const a of p.answers ?? []) {
+      const key = answerKey(a);
+      if (!key || seenA.has(key)) continue;
+      seenA.add(key);
+      answers.push(a);
+    }
+  }
+  return {
+    mode: 'general',
+    label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個一般卡包`,
+    questions,
+    answers,
+    imageQuestions: [],
+    imageAnswers: [],
+  };
+}
+
+/**
+ * 依據目前試玩選擇的卡包組合產生穩定的儲存鍵。
+ * 單一卡包沿用原本的 entryId，完全相容既有歷史紀錄與暫存。
+ * @param {'text'|'image'} mode
+ * @param {string[]} entryIds
+ */
+export function gameSelectionKey(mode, entryIds) {
+  const unique = [...new Set((entryIds ?? []).filter(Boolean))].sort();
+  if (unique.length === 1) return unique[0];
+  if (unique.length === 0) return '';
+  return `combo:${mode === 'image' ? 'image' : 'text'}:${unique.join(',')}`;
+}
+
+/**
+ * 依題目／情境文字長度計算白板動態字級（rem）。
+ * 文字越短字體越大，確保短題有張力、長題完整呈現不爆版。
+ * @param {string} text
+ * @param {{isImage?: boolean}} [options]
+ * @returns {number}
+ */
+export function computeWhiteboardFontSize(text, { isImage = false } = {}) {
+  const len = String(text ?? '').trim().length;
+  if (isImage) {
+    if (len <= 10) return 2.35;
+    if (len <= 18) return 2.0;
+    if (len <= 28) return 1.65;
+    if (len <= 44) return 1.4;
+    return 1.2;
+  }
+  if (len <= 8) return 2.95;
+  if (len <= 14) return 2.55;
+  if (len <= 22) return 2.15;
+  if (len <= 32) return 1.8;
+  if (len <= 46) return 1.52;
+  if (len <= 64) return 1.32;
+  return 1.15;
 }
 
 /**
