@@ -9,16 +9,16 @@
 
 ## 下載（Windows x64）
 
-目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.4`，由 GitHub Actions `windows-latest` MSVC 編譯）：
+目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.5`，由 GitHub Actions `windows-latest` MSVC 編譯）：
 
-- **`_0.1.4_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.4_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
+- **`_0.1.5_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.5_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
 - **`disasterpr-editor-tauri.exe`**（約 4.75 MB）：單檔免安裝版（MSVC 靜態連結 `WebView2LoaderStatic.lib`）
 
 > **環境與限制**
 > - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**。
 > - 本儲存庫目前透過 GitHub Actions [`.github/workflows/build.yml`](.github/workflows/build.yml) 以 **`windows-latest` 原生 MSVC** 編譯（由 `webview2-com-sys` 預設靜態連結 `WebView2LoaderStatic.lib`，無需另外附帶或釋放 `WebView2Loader.dll`）。
 > - 已發布的 `v0.1.0` 為先前使用 Linux `x86_64-pc-windows-gnu`（`mingw-w64` + `nsis`）交叉編譯的版本；未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
-> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.4` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
+> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.5` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
 
 ## 與原版（Electron）的差異
 
@@ -30,7 +30,7 @@
 | Windows 安裝檔大小 | 未實測（原版 `package.json` 含 `nsis`、`portable` 目標） | **約 1.9 MB**（NSIS，MSVC；舊版 `v0.1.0` GNU 為 3.5 MB） |
 | Windows 免安裝版 | 未實測 | **約 4.75 MB 單檔**（MSVC 靜態連結；舊版 `v0.1.0` GNU 為 12 MB） |
 | 網頁版部署 | — | GitHub Pages 自動部署（[`.github/workflows/pages.yml`](.github/workflows/pages.yml)） |
-| 擴充功能與介面差異 | 上游原版功能、含「回報問題」按鈕、檢查更新指向原版 repo | 整合「填空派對」試玩與 Canvas 造句圖片、選色器、智慧輸入、自動分包、HTML 預覽、更新檢查改指向本儲存庫、移除「回報問題」按鈕 |
+| 擴充功能與介面差異 | 上游原版功能、含「回報問題」按鈕、檢查更新指向原版 repo | 整合「填空派對」文字與圖片雙模式試玩／編輯、Canvas 圖片匯出、選色器、智慧輸入、自動分包、HTML 預覽、更新檢查改指向本儲存庫、移除「回報問題」按鈕 |
 | 執行期記憶體（加入 `additionalBrowserArgs` 前的 Windows 工作管理員截圖） | **157.1 MB**（4 行程；Renderer 處於效率模式） | **172.9 MB**（7 行程；Rust 主程式 3.8 MB） |
 
 ## 本版調整內容
@@ -55,7 +55,7 @@
 - **路徑掃描範圍（僅限目前 `src-tauri/src/` 實作）**：
   - 設定檔（`gamepaths.rs`）：Windows 掃描 `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json`；macOS 掃描原生路徑與 CrossOver Bottles；Linux 僅掃描 `$XDG_CONFIG_HOME/unity3d/TamaniDamani/DisasterPRPlus/settings.json`（不含 Proton／Wine）。
   - Steam 工作坊（`workshop.rs`）：Windows 透過 `reg query`（加上 `CREATE_NO_WINDOW`）及預設 Steam 路徑讀取 `libraryfolders.vdf`；非 Windows 僅檢查 `~/.local/share/Steam`、`~/.steam/steam`、`~/Library/Application Support/Steam`（不含 `dosdevices` 對應、Flatpak 或 Snap 路徑）。
-- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.4`）。
+- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.5`）。
 
 ## 自行建置
 

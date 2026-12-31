@@ -36,7 +36,7 @@
 | 單包上限（600 答案／400 題目）自動分包匯出、獨立 HTML 卡牌庫預覽匯出 | ✅ 支援 |
 | 將外部題庫併入目前卡包並自動去重＋顯示重複明細報告 | ✅ 支援 |
 | Local Storage 儲存空間用量進度條與新手教學導覽 | ✅ 支援 |
-| 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
+| 圖片卡包（情境卡 `imageQuestions`、圖片卡 `imageAnswers`） | ✅ 支援（縮圖預覽、批次新增、自動分包、HTML 預覽與圖片試玩模式） |
 | GitHub Pages 網頁版（免安裝） | ✅ 支援（`main`／`master` 推送自動部署） |
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
 | Windows 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援 |
@@ -49,7 +49,7 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows x64（Tauri 2 `v0.1.4`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
+| Windows x64（Tauri 2 `v0.1.5`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
 | 網頁版（GitHub Pages，`dist-web/`） | ✅ 已部署並驗證可開啟 |
 | macOS／Linux（桌面版） | ⛔ 目前僅提供 Windows 桌面版（未提供其他平台建置） |
 
@@ -131,7 +131,7 @@
 - 寫入時先檢查內容是否為有效 JSON 且含 `deckShelfData` 欄位，再寫入暫存檔（`.tmp`）後取代原檔。
 - **工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意。從 Steam 的 `libraryfolders.vdf` 找出遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。找不到時可按「自行選擇資料夾…」（記於 `app_data_dir/workshop-dirs.json`）。工作坊卡包僅供讀取，可複製到「我的卡包」。
 - **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
-- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.4`）。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.5`）。
 
 `src-tauri/src/gamepaths.rs` 搜尋設定檔的位置：
 

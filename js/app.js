@@ -8,6 +8,11 @@ import {
   CardPackError,
   createPack,
   createQuestion,
+  createImageAnswer,
+  imageAnswerKey,
+  imageQuestionKey,
+  validateImageAnswer,
+  validateImageQuestion,
   parsePack,
   fromJSON,
   serializePack,
@@ -88,10 +93,13 @@ import { workshopInfo, workshopToPack } from './workshop.js';
 import {
   measureStorageUsage,
   createRoundState,
+  createImageRoundState,
   selectHandAnswer,
   removeSlotAnswer,
   refreshRoundQuestion,
+  refreshImageRoundQuestion,
   redrawRoundHand,
+  redrawImageRoundHand,
   canSubmitRound,
   submitRound,
   loadPlayHistory,
@@ -99,6 +107,7 @@ import {
   loadPlaySession,
   savePlaySession,
   renderRecordToDataUrl,
+  renderImageRecordToDataUrl,
 } from './game.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
@@ -112,15 +121,29 @@ const STORAGE_ONBOARDING_DONE = 'disasterpr-editor:onboarding-done';
 
 const $ = (id) => document.getElementById(id);
 
+const ALL_TABS = ['questions', 'answers', 'image-questions', 'image-answers'];
+const TAB_TO_PROP = {
+  questions: 'questions',
+  answers: 'answers',
+  'image-questions': 'imageQuestions',
+  'image-answers': 'imageAnswers',
+};
+
 const state = {
   library: createLibrary(),
   tab: 'questions',
   view: 'editor',
   questionInputMode: 'seg',
-  pages: { questions: 1, answers: 1 },
-  pageSizes: { questions: 50, answers: 50 },
-  selectionMode: { questions: false, answers: false },
-  selectedIndices: { questions: new Set(), answers: new Set() },
+  pages: { questions: 1, answers: 1, 'image-questions': 1, 'image-answers': 1 },
+  pageSizes: { questions: 50, answers: 50, 'image-questions': 50, 'image-answers': 50 },
+  selectionMode: { questions: false, answers: false, 'image-questions': false, 'image-answers': false },
+  selectedIndices: {
+    questions: new Set(),
+    answers: new Set(),
+    'image-questions': new Set(),
+    'image-answers': new Set(),
+  },
+  gameMode: 'text',
   gameRound: null,
   /**
    * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
@@ -433,7 +456,7 @@ function jumpToHistory(index) {
 
 /** 文字欄位是否直接對應卡包內容（這些欄位的 Ctrl+Z 交給變更歷史處理） */
 function isPackField(node) {
-  return node.id === 'pack-label' || !!node.closest?.('#question-list, #answer-list');
+  return node.id === 'pack-label' || !!node.closest?.('#question-list, #answer-list, #image-question-list, #image-answer-list');
 }
 
 function bindHistoryShortcuts() {
@@ -509,7 +532,11 @@ function notice(lines) {
 }
 
 function packHasContent(pack = state.pack) {
-  return pack.answers.length > 0 || pack.questions.length > 0 || pack.label.trim() !== '';
+  return (pack.answers?.length ?? 0) > 0 ||
+    (pack.questions?.length ?? 0) > 0 ||
+    (pack.imageAnswers?.length ?? 0) > 0 ||
+    (pack.imageQuestions?.length ?? 0) > 0 ||
+    pack.label.trim() !== '';
 }
 
 function formatDate(ts) {
@@ -628,26 +655,34 @@ function answerRow(a, i) {
 }
 
 function getFilteredIndices(kind) {
+  const prop = TAB_TO_PROP[kind];
   const term = $(`filter-${kind}`).value.trim().toLowerCase();
-  const items = state.pack[kind] ?? [];
+  const items = state.pack[prop] ?? [];
   const indices = [];
   for (let i = 0; i < items.length; i++) {
     if (!term) {
       indices.push(i);
       continue;
     }
-    const text = kind === 'questions'
-      ? `${items[i].segmentA ?? ''}\n${items[i].segmentB ?? ''}\n${items[i].segmentC ?? ''}`.toLowerCase()
-      : String(items[i]).toLowerCase();
+    let text = '';
+    if (kind === 'questions') {
+      text = `${items[i].segmentA ?? ''}\n${items[i].segmentB ?? ''}\n${items[i].segmentC ?? ''}`.toLowerCase();
+    } else if (kind === 'image-answers') {
+      text = String(items[i]?.url ?? '').toLowerCase();
+    } else {
+      text = String(items[i]).toLowerCase();
+    }
     if (text.includes(term)) indices.push(i);
   }
   return indices;
 }
 
 function updatePaginationAndBatchUI(kind, matchedIndices) {
-  const total = state.pack[kind].length;
+  const prop = TAB_TO_PROP[kind];
+  const items = state.pack[prop] ?? [];
+  const total = items.length;
   const term = $(`filter-${kind}`).value.trim();
-  const unit = kind === 'questions' ? '題' : '個';
+  const unit = kind === 'questions' ? '題' : kind === 'answers' ? '個' : '張';
   $(`filter-${kind}-count`).textContent = term
     ? `符合 ${matchedIndices.length} / ${total} ${unit}`
     : (total ? `共 ${total} ${unit}` : '');
@@ -722,6 +757,153 @@ function renderAnswers() {
   }
 }
 
+function imageQuestionRow(q, i) {
+  const selecting = state.selectionMode['image-questions'];
+  const selected = state.selectedIndices['image-questions'].has(i);
+  const input = el('input', {
+    type: 'text',
+    value: q ?? '',
+    readOnly: selecting,
+    'aria-label': `第 ${i + 1} 張情境卡`,
+    dataset: { role: 'image-question-text' },
+  });
+  const actionControl = selecting
+    ? el('input', {
+        type: 'checkbox',
+        class: 'batch-check',
+        checked: selected,
+        'aria-label': `選取第 ${i + 1} 張情境卡`,
+      })
+    : deleteButton(`刪除第 ${i + 1} 張情境卡`);
+  return el('li', {
+    class: `item${selecting ? ' selectable' : ''}${selecting && selected ? ' is-selected' : ''}`,
+    dataset: { index: i },
+  },
+    el('span', { class: 'idx', textContent: i + 1 }),
+    input,
+    actionControl,
+    el('p', { class: 'msg', hidden: true }),
+  );
+}
+
+function renderImageQuestions() {
+  if (!Array.isArray(state.pack.imageQuestions)) state.pack.imageQuestions = [];
+  const matched = getFilteredIndices('image-questions');
+  const visible = updatePaginationAndBatchUI('image-questions', matched);
+  $('image-question-list').replaceChildren(...visible.map((i) => imageQuestionRow(state.pack.imageQuestions[i], i)));
+  const emptyNode = $('image-questions-empty');
+  if (state.pack.imageQuestions.length === 0) {
+    emptyNode.textContent = '還沒有情境卡。在上方輸入文字新增，或使用「批次新增」。';
+    emptyNode.hidden = false;
+  } else if (matched.length === 0) {
+    emptyNode.textContent = '找不到符合搜尋條件的情境卡。';
+    emptyNode.hidden = false;
+  } else {
+    emptyNode.hidden = true;
+  }
+}
+
+function imageAnswerRow(card, i) {
+  const selecting = state.selectionMode['image-answers'];
+  const selected = state.selectedIndices['image-answers'].has(i);
+  const url = String(card?.url ?? '');
+  const width = card?.width ?? 500;
+  const height = card?.height ?? 500;
+
+  const loadingHint = el('div', { class: 'img-loading', textContent: url ? '載入中…' : '尚無網址' });
+  const img = el('img', {
+    src: url,
+    alt: `圖片卡 #${i + 1}`,
+    crossOrigin: 'anonymous',
+    loading: 'lazy',
+  });
+  img.addEventListener('load', () => {
+    img.classList.add('loaded');
+    loadingHint.hidden = true;
+  });
+  img.addEventListener('error', () => {
+    img.classList.remove('loaded');
+    loadingHint.hidden = false;
+    loadingHint.textContent = '圖片無法載入';
+  });
+
+  const actionControl = selecting
+    ? el('input', {
+        type: 'checkbox',
+        class: 'batch-check',
+        checked: selected,
+        'aria-label': `選取第 ${i + 1} 張圖片卡`,
+      })
+    : deleteButton(`刪除第 ${i + 1} 張圖片卡`);
+
+  const urlInput = el('input', {
+    type: 'text',
+    value: url,
+    readOnly: selecting,
+    placeholder: '圖片網址',
+    'aria-label': `第 ${i + 1} 張圖片網址`,
+    dataset: { role: 'image-answer-url' },
+  });
+  const wInput = el('input', {
+    type: 'number',
+    min: '1',
+    value: width,
+    readOnly: selecting,
+    title: '寬度',
+    'aria-label': `第 ${i + 1} 張圖片寬度`,
+    dataset: { role: 'image-answer-width' },
+  });
+  const hInput = el('input', {
+    type: 'number',
+    min: '1',
+    value: height,
+    readOnly: selecting,
+    title: '高度',
+    'aria-label': `第 ${i + 1} 張圖片高度`,
+    dataset: { role: 'image-answer-height' },
+  });
+
+  return el('li', {
+    class: `image-card-item${selecting ? ' selectable' : ''}${selecting && selected ? ' is-selected' : ''}`,
+    dataset: { index: i },
+  },
+    el('div', { class: 'image-card-head' },
+      el('span', { class: 'idx', textContent: `#${i + 1}` }),
+      actionControl,
+    ),
+    el('div', { class: 'image-thumb-wrap' }, loadingHint, img),
+    el('div', { class: 'image-card-fields' },
+      urlInput,
+      el('div', { class: 'image-card-dims' }, wInput, hInput),
+    ),
+    el('p', { class: 'msg', hidden: true }),
+  );
+}
+
+function renderImageAnswers() {
+  if (!Array.isArray(state.pack.imageAnswers)) state.pack.imageAnswers = [];
+  const matched = getFilteredIndices('image-answers');
+  const visible = updatePaginationAndBatchUI('image-answers', matched);
+  $('image-answer-list').replaceChildren(...visible.map((i) => imageAnswerRow(state.pack.imageAnswers[i], i)));
+  const emptyNode = $('image-answers-empty');
+  if (state.pack.imageAnswers.length === 0) {
+    emptyNode.textContent = '還沒有圖片卡。在上方貼上圖片網址新增，或使用「批次新增」。';
+    emptyNode.hidden = false;
+  } else if (matched.length === 0) {
+    emptyNode.textContent = '找不到符合搜尋條件的圖片卡。';
+    emptyNode.hidden = false;
+  } else {
+    emptyNode.hidden = true;
+  }
+}
+
+function renderKind(kind) {
+  if (kind === 'questions') renderQuestions();
+  else if (kind === 'answers') renderAnswers();
+  else if (kind === 'image-questions') renderImageQuestions();
+  else if (kind === 'image-answers') renderImageAnswers();
+}
+
 function renderMeta() {
   const { pack } = state;
   $('pack-label').value = pack.label;
@@ -771,16 +953,24 @@ function confirmOrigin() {
 function renderStats() {
   const q = state.pack.questions.length;
   const a = state.pack.answers.length;
+  const iq = state.pack.imageQuestions?.length ?? 0;
+  const ia = state.pack.imageAnswers?.length ?? 0;
   $('stat-questions').textContent = q;
   $('stat-answers').textContent = a;
+  $('stat-image-questions').textContent = iq;
+  $('stat-image-answers').textContent = ia;
   $('tab-count-questions').textContent = q;
   $('tab-count-answers').textContent = a;
+  $('tab-count-image-questions').textContent = iq;
+  $('tab-count-image-answers').textContent = ia;
 }
 
 function renderAll() {
   renderMeta();
   renderQuestions();
   renderAnswers();
+  renderImageQuestions();
+  renderImageAnswers();
   refresh({ save: false });
 }
 
@@ -807,7 +997,10 @@ function renderPackList() {
   $('pack-count').textContent = library.entries.length;
   // 只剩一個空白卡包時，刪除沒有意義
   $('btn-delete').disabled = library.entries.length === 1 && !packHasContent(state.pack);
-  $('btn-clear-pack').disabled = state.pack.questions.length === 0 && state.pack.answers.length === 0;
+  $('btn-clear-pack').disabled = state.pack.questions.length === 0 &&
+    state.pack.answers.length === 0 &&
+    (state.pack.imageQuestions?.length ?? 0) === 0 &&
+    (state.pack.imageAnswers?.length ?? 0) === 0;
   const single = library.entries.length < 2;
   $('btn-merge').disabled = single;
   $('btn-diff').disabled = single;
@@ -825,7 +1018,12 @@ function renderPackList() {
     },
       el('span', { class: 'pack-name', textContent: packDisplayName(pack) }),
       el('span', { class: 'pack-sub' },
-        `${pack.questions.length} 題・${pack.answers.length} 答`,
+        [
+          `${pack.questions.length} 題・${pack.answers.length} 答`,
+          ((pack.imageQuestions?.length ?? 0) > 0 || (pack.imageAnswers?.length ?? 0) > 0)
+            ? `・${pack.imageQuestions?.length ?? 0} 情・${pack.imageAnswers?.length ?? 0} 圖`
+            : '',
+        ].join(''),
         ...(errors ? [el('span', { class: 'pack-err', textContent: `${errors} 個錯誤` })] : []),
         ...slotNumbersOf(entry.id).map((n) => el('span', { class: 'tag', textContent: `設定檔欄位 ${n}` })),
       ),
@@ -836,14 +1034,12 @@ function renderPackList() {
 }
 
 function resetFilters() {
-  $('filter-questions').value = '';
-  $('filter-answers').value = '';
-  state.pages.questions = 1;
-  state.pages.answers = 1;
-  state.selectionMode.questions = false;
-  state.selectionMode.answers = false;
-  state.selectedIndices.questions.clear();
-  state.selectedIndices.answers.clear();
+  for (const kind of ALL_TABS) {
+    $(`filter-${kind}`).value = '';
+    state.pages[kind] = 1;
+    state.selectionMode[kind] = false;
+    state.selectedIndices[kind].clear();
+  }
 }
 
 /** 切換到指定卡包 */
@@ -897,16 +1093,20 @@ function deleteCurrentPack() {
 function clearCurrentPack() {
   const qCount = state.pack.questions.length;
   const aCount = state.pack.answers.length;
-  if (!qCount && !aCount) return;
+  const iqCount = state.pack.imageQuestions?.length ?? 0;
+  const iaCount = state.pack.imageAnswers?.length ?? 0;
+  if (!qCount && !aCount && !iqCount && !iaCount) return;
   const name = packDisplayName(state.pack);
-  if (!confirm(`確定要清空卡包「${name}」的所有題目（${qCount} 題）與答案（${aCount} 個）嗎？\n（清空後可在提示或變更歷史中復原）`)) return;
+  if (!confirm(`確定要清空卡包「${name}」的所有內容嗎？（${qCount} 題、${aCount} 答、${iqCount} 情境、${iaCount} 圖片）\n（清空後可在提示或變更歷史中復原）`)) return;
   change(`清空卡包「${name}」內容`);
   state.pack.questions = [];
   state.pack.answers = [];
-  state.pages.questions = 1;
-  state.pages.answers = 1;
-  state.selectedIndices.questions.clear();
-  state.selectedIndices.answers.clear();
+  state.pack.imageQuestions = [];
+  state.pack.imageAnswers = [];
+  for (const kind of ALL_TABS) {
+    state.pages[kind] = 1;
+    state.selectedIndices[kind].clear();
+  }
   renderAll();
   scheduleSave();
   toast(`已清空卡包「${name}」內容`, undoAction(currentHistoryId()));
@@ -919,6 +1119,8 @@ function clearCurrentPack() {
 function issueLocation(issue) {
   if (issue.kind === 'answer') return `答案 #${issue.index + 1}`;
   if (issue.kind === 'question') return `題目 #${issue.index + 1}`;
+  if (issue.kind === 'imageQuestion') return `情境卡 #${issue.index + 1}`;
+  if (issue.kind === 'imageAnswer') return `圖片卡 #${issue.index + 1}`;
   return '卡包';
 }
 
@@ -932,7 +1134,12 @@ function applyValidation() {
     byRow.get(key).push(issue);
   }
 
-  const lists = [['question', $('question-list')], ['answer', $('answer-list')]];
+  const lists = [
+    ['question', $('question-list')],
+    ['answer', $('answer-list')],
+    ['imageQuestion', $('image-question-list')],
+    ['imageAnswer', $('image-answer-list')],
+  ];
   for (const [kind, list] of lists) {
     for (const row of list.children) {
       const rowIssues = byRow.get(`${kind}:${row.dataset.index}`) ?? [];
@@ -959,6 +1166,8 @@ function applyValidation() {
   const errCount = (kind) => issues.filter((x) => x.kind === kind && x.severity === Severity.ERROR).length;
   $('tab-count-questions').classList.toggle('error', errCount('question') > 0);
   $('tab-count-answers').classList.toggle('error', errCount('answer') > 0);
+  $('tab-count-image-questions').classList.toggle('error', errCount('imageQuestion') > 0);
+  $('tab-count-image-answers').classList.toggle('error', errCount('imageAnswer') > 0);
 
   // 摘要
   const box = $('validation');
@@ -989,7 +1198,19 @@ function jumpTo(issue) {
     $('pack-label').focus();
     return;
   }
-  const kind = issue.kind === 'question' ? 'questions' : 'answers';
+  const kindMap = {
+    question: 'questions',
+    answer: 'answers',
+    imageQuestion: 'image-questions',
+    imageAnswer: 'image-answers',
+  };
+  const listIdMap = {
+    questions: 'question-list',
+    answers: 'answer-list',
+    'image-questions': 'image-question-list',
+    'image-answers': 'image-answer-list',
+  };
+  const kind = kindMap[issue.kind] ?? 'answers';
   selectTab(kind);
   const filter = $(`filter-${kind}`);
   let matched = getFilteredIndices(kind);
@@ -1000,10 +1221,10 @@ function jumpTo(issue) {
   const pos = matched.indexOf(issue.index);
   const size = state.pageSizes[kind];
   state.pages[kind] = size > 0 && pos >= 0 ? Math.floor(pos / size) + 1 : 1;
-  if (kind === 'questions') renderQuestions(); else renderAnswers();
+  renderKind(kind);
   applyValidation();
 
-  const list = $(kind === 'questions' ? 'question-list' : 'answer-list');
+  const list = $(listIdMap[kind]);
   const row = list.querySelector(`[data-index="${issue.index}"]`);
   if (!row) return;
   row.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1020,7 +1241,7 @@ function jumpTo(issue) {
 
 function selectTab(tab) {
   state.tab = tab;
-  for (const name of ['questions', 'answers']) {
+  for (const name of ALL_TABS) {
     const active = name === tab;
     $(`tab-${name}`).setAttribute('aria-selected', String(active));
     $(`tab-${name}`).tabIndex = active ? 0 : -1;
@@ -1030,7 +1251,7 @@ function selectTab(tab) {
 
 function applyFilter(kind) {
   state.pages[kind] = 1;
-  if (kind === 'questions') renderQuestions(); else renderAnswers();
+  renderKind(kind);
   applyValidation();
 }
 
@@ -1054,16 +1275,17 @@ function syncAnswerRowColorUI(row, rawValue) {
 function toggleBatchRowSelection(kind, index) {
   const sel = state.selectedIndices[kind];
   if (sel.has(index)) sel.delete(index); else sel.add(index);
-  if (kind === 'questions') renderQuestions(); else renderAnswers();
+  renderKind(kind);
   applyValidation();
 }
 
 function bindBatchAndPagination() {
-  for (const kind of ['questions', 'answers']) {
+  for (const kind of ALL_TABS) {
+    const prop = TAB_TO_PROP[kind];
     $(`select-mode-${kind}`).addEventListener('click', () => {
       state.selectionMode[kind] = !state.selectionMode[kind];
       state.selectedIndices[kind].clear();
-      if (kind === 'questions') renderQuestions(); else renderAnswers();
+      renderKind(kind);
       applyValidation();
     });
 
@@ -1076,21 +1298,27 @@ function bindBatchAndPagination() {
       } else {
         for (const idx of matched) sel.add(idx);
       }
-      if (kind === 'questions') renderQuestions(); else renderAnswers();
+      renderKind(kind);
       applyValidation();
     });
 
     $(`batch-delete-${kind}`).addEventListener('click', () => {
       const sel = state.selectedIndices[kind];
       if (!sel.size) return;
-      const unit = kind === 'questions' ? '個題目' : '個答案';
+      const unitMap = {
+        questions: '個題目',
+        answers: '個答案',
+        'image-questions': '張情境卡',
+        'image-answers': '張圖片卡',
+      };
+      const unit = unitMap[kind];
       if (!confirm(`確定要刪除選取的 ${sel.size} ${unit}嗎？\n（刪除後可按「復原」）`)) return;
       const count = sel.size;
       change(`批量刪除 ${count} ${unit}`);
-      state.pack[kind] = state.pack[kind].filter((_, idx) => !sel.has(idx));
+      state.pack[prop] = (state.pack[prop] ?? []).filter((_, idx) => !sel.has(idx));
       sel.clear();
       state.selectionMode[kind] = false;
-      if (kind === 'questions') renderQuestions(); else renderAnswers();
+      renderKind(kind);
       refresh();
       toast(`已批量刪除 ${count} ${unit}`, undoAction(currentHistoryId()));
     });
@@ -1098,21 +1326,21 @@ function bindBatchAndPagination() {
     $(`page-prev-${kind}`).addEventListener('click', () => {
       if (state.pages[kind] > 1) {
         state.pages[kind]--;
-        if (kind === 'questions') renderQuestions(); else renderAnswers();
+        renderKind(kind);
         applyValidation();
       }
     });
 
     $(`page-next-${kind}`).addEventListener('click', () => {
       state.pages[kind]++;
-      if (kind === 'questions') renderQuestions(); else renderAnswers();
+      renderKind(kind);
       applyValidation();
     });
 
     $(`page-size-${kind}`).addEventListener('change', (e) => {
       state.pageSizes[kind] = Number(e.target.value) || 0;
       state.pages[kind] = 1;
-      if (kind === 'questions') renderQuestions(); else renderAnswers();
+      renderKind(kind);
       applyValidation();
     });
   }
@@ -1180,16 +1408,73 @@ function bindListEditing() {
 
     const btn = e.target.closest('.delete');
     if (!btn) return;
-    const arr = state.pack[kind];
-    const label = kind === 'questions' ? `刪除第 ${i + 1} 題` : `刪除答案「${arr[i]}」`;
+    const prop = TAB_TO_PROP[kind];
+    const arr = state.pack[prop];
+    const labelMap = {
+      questions: `刪除第 ${i + 1} 題`,
+      answers: `刪除答案「${arr[i]}」`,
+      'image-questions': `刪除第 ${i + 1} 張情境卡`,
+      'image-answers': `刪除第 ${i + 1} 張圖片卡`,
+    };
+    const label = labelMap[kind];
     change(label);
     arr.splice(i, 1);
-    if (kind === 'questions') renderQuestions(); else renderAnswers();
+    renderKind(kind);
     refresh();
     toast(`已${label}`, undoAction(currentHistoryId()));
   };
   $('question-list').addEventListener('click', onListClick('questions'));
   $('answer-list').addEventListener('click', onListClick('answers'));
+  $('image-question-list').addEventListener('click', onListClick('image-questions'));
+  $('image-answer-list').addEventListener('click', onListClick('image-answers'));
+
+  $('image-question-list').addEventListener('input', (e) => {
+    if (state.selectionMode['image-questions']) return;
+    const input = e.target.closest('input[data-role="image-question-text"]');
+    if (!input) return;
+    const i = Number(input.closest('.item').dataset.index);
+    change(`編輯第 ${i + 1} 張情境卡`, `iq:${state.entry.id}:${i}`);
+    state.pack.imageQuestions[i] = input.value;
+    refresh();
+  });
+
+  $('image-answer-list').addEventListener('input', (e) => {
+    if (state.selectionMode['image-answers']) return;
+    const row = e.target.closest('.image-card-item');
+    if (!row) return;
+    const i = Number(row.dataset.index);
+    const card = state.pack.imageAnswers[i];
+    if (!card) return;
+    const urlInput = e.target.closest('input[data-role="image-answer-url"]');
+    if (urlInput) {
+      change(`編輯第 ${i + 1} 張圖片網址`, `iau:${state.entry.id}:${i}`);
+      card.url = urlInput.value;
+      const img = row.querySelector('img');
+      const hint = row.querySelector('.img-loading');
+      if (img) {
+        img.classList.remove('loaded');
+        if (hint) { hint.hidden = false; hint.textContent = card.url ? '載入中…' : '尚無網址'; }
+        img.src = card.url;
+      }
+      refresh();
+      return;
+    }
+    const wInput = e.target.closest('input[data-role="image-answer-width"]');
+    if (wInput) {
+      change(`編輯第 ${i + 1} 張圖片寬度`, `iaw:${state.entry.id}:${i}`);
+      const n = Number(wInput.value);
+      card.width = Number.isFinite(n) && n > 0 ? Math.round(n) : 500;
+      refresh();
+      return;
+    }
+    const hInput = e.target.closest('input[data-role="image-answer-height"]');
+    if (hInput) {
+      change(`編輯第 ${i + 1} 張圖片高度`, `iah:${state.entry.id}:${i}`);
+      const n = Number(hInput.value);
+      card.height = Number.isFinite(n) && n > 0 ? Math.round(n) : 500;
+      refresh();
+    }
+  });
 
   $('pack-label').addEventListener('input', (e) => {
     change('修改卡包名稱', `label:${state.entry.id}`);
@@ -1197,7 +1482,7 @@ function bindListEditing() {
     refresh();
   });
 
-  for (const kind of ['questions', 'answers']) {
+  for (const kind of ALL_TABS) {
     $(`filter-${kind}`).addEventListener('input', () => applyFilter(kind));
   }
 }
@@ -1415,6 +1700,97 @@ function bindAddForms() {
     aInput.focus();
     toast(`已新增答案「${parseColoredText(value).text}」`);
   });
+
+  // 情境卡新增表單
+  const iqForm = $('add-image-question-form');
+  const iqInput = $('add-image-question-input');
+  iqInput.addEventListener('input', () => {
+    showError($('add-image-question-error'), null);
+    iqInput.classList.remove('invalid');
+  });
+  iqForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = iqInput.value.trim();
+    const errs = validateImageQuestion(iqInput.value.length && !value ? iqInput.value : value);
+    if (errs.length) {
+      showError($('add-image-question-error'), errs.join('；'));
+      iqInput.classList.add('invalid');
+      return;
+    }
+    if (!Array.isArray(state.pack.imageQuestions)) state.pack.imageQuestions = [];
+    change('新增情境卡');
+    state.pack.imageQuestions.push(value);
+    jumpListToLastPage('image-questions');
+    renderImageQuestions();
+    refresh();
+    iqInput.value = '';
+    iqInput.focus();
+    toast(`已新增第 ${state.pack.imageQuestions.length} 張情境卡`);
+  });
+
+  // 圖片卡新增表單（含即時縮圖預覽與自動讀取寬高）
+  const iaForm = $('add-image-answer-form');
+  const iaUrl = $('add-image-answer-url');
+  const iaWidth = $('add-image-answer-width');
+  const iaHeight = $('add-image-answer-height');
+  const iaPreview = $('add-image-answer-preview');
+
+  const updateImageAnswerPreview = () => {
+    const url = iaUrl.value.trim();
+    if (!url) {
+      iaPreview.hidden = true;
+      iaPreview.replaceChildren();
+      return;
+    }
+    iaPreview.hidden = false;
+    const status = el('div', { class: 'preview-status', textContent: '圖片預覽載入中…' });
+    const img = el('img', { src: url, alt: '圖片預覽', crossOrigin: 'anonymous' });
+    img.addEventListener('load', () => {
+      if (!iaWidth.value && img.naturalWidth) iaWidth.value = String(img.naturalWidth);
+      if (!iaHeight.value && img.naturalHeight) iaHeight.value = String(img.naturalHeight);
+      const isDup = (state.pack.imageAnswers ?? []).some((c) => imageAnswerKey(c) === url);
+      status.className = `preview-status ${isDup ? 'warn' : 'ok'}`;
+      status.textContent = isDup
+        ? `⚠ 此圖片網址已存在於目前卡包中（${img.naturalWidth}×${img.naturalHeight}）`
+        : `✓ 圖片載入成功（${img.naturalWidth}×${img.naturalHeight}）`;
+    });
+    img.addEventListener('error', () => {
+      status.className = 'preview-status err';
+      status.textContent = '⚠ 無法載入此圖片網址（請確認網址正確，或目標伺服器是否允許跨網域顯示）';
+    });
+    iaPreview.replaceChildren(img, status);
+  };
+
+  let iaPreviewTimer = 0;
+  iaUrl.addEventListener('input', () => {
+    showError($('add-image-answer-error'), null);
+    iaUrl.classList.remove('invalid');
+    clearTimeout(iaPreviewTimer);
+    iaPreviewTimer = setTimeout(updateImageAnswerPreview, 250);
+  });
+  iaForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const url = iaUrl.value.trim();
+    const card = createImageAnswer(url, iaWidth.value || 500, iaHeight.value || 500);
+    const errs = validateImageAnswer(card);
+    if (errs.length) {
+      showError($('add-image-answer-error'), errs.join('；'));
+      iaUrl.classList.add('invalid');
+      return;
+    }
+    if (!Array.isArray(state.pack.imageAnswers)) state.pack.imageAnswers = [];
+    change('新增圖片卡');
+    state.pack.imageAnswers.push(card);
+    jumpListToLastPage('image-answers');
+    renderImageAnswers();
+    refresh();
+    iaUrl.value = '';
+    iaWidth.value = '';
+    iaHeight.value = '';
+    updateImageAnswerPreview();
+    iaUrl.focus();
+    toast(`已新增第 ${state.pack.imageAnswers.length} 張圖片卡`);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1425,13 +1801,27 @@ let bulkKind = 'answers';
 
 function openBulk(kind) {
   bulkKind = kind;
-  $('dlg-bulk-title').textContent = kind === 'answers' ? '批次新增答案' : '批次新增題目';
-  $('bulk-hint').textContent = kind === 'answers'
-    ? '每行一個答案，空白行會被略過，前後空白會自動移除。亦支援 <#RRGGBB>答案 顏色語法。'
-    : '每行一個題目，可使用 ___、__、OO、{} 或 [] 表示填答處（需有 1 或 2 個；有 2 個時，第二個填答處後面必須有文字）。例如：今天的___要感謝___。';
-  $('bulk-text').placeholder = kind === 'answers'
-    ? '答案一\n<#FDE047>彩色答案二\n答案三'
-    : '今天的___要感謝___。\n開拓者的每日任務竟然是 {} 和 {}。\n___是誰的錯？';
+  const titles = {
+    answers: '批次新增答案',
+    questions: '批次新增題目',
+    'image-questions': '批次新增情境卡',
+    'image-answers': '批次新增圖片卡',
+  };
+  const hints = {
+    answers: '每行一個答案，空白行會被略過，前後空白會自動移除。亦支援 <#RRGGBB>答案 顏色語法。',
+    questions: '每行一個題目，可使用 ___、__、OO、{} 或 [] 表示填答處（需有 1 或 2 個；有 2 個時，第二個填答處後面必須有文字）。例如：今天的___要感謝___。',
+    'image-questions': '每行一個情境卡內容，空白行會被略過，前後空白會自動移除。',
+    'image-answers': '每行一個圖片網址（https://…），亦可用 Tab 或逗號分隔寬高，例如：https://example.com/a.png,500,500。空白行會被略過。',
+  };
+  const placeholders = {
+    answers: '答案一\n<#FDE047>彩色答案二\n答案三',
+    questions: '今天的___要感謝___。\n開拓者的每日任務竟然是 {} 和 {}。\n___是誰的錯？',
+    'image-questions': '當你發現明天要交報告時的表情：\n開拓者看到垃圾桶時的眼神：',
+    'image-answers': 'https://example.com/image1.png\nhttps://example.com/image2.jpg,800,600',
+  };
+  $('dlg-bulk-title').textContent = titles[kind] ?? '批次新增';
+  $('bulk-hint').textContent = hints[kind] ?? '';
+  $('bulk-text').placeholder = placeholders[kind] ?? '';
   $('bulk-text').value = '';
   showError($('bulk-error'), null);
   $('dlg-bulk').showModal();
@@ -1468,6 +1858,30 @@ function confirmBulk() {
     jumpListToLastPage('answers');
     renderAnswers();
     toast(`已新增 ${answers.length} 個答案`);
+  } else if (bulkKind === 'image-questions') {
+    const list = parseAnswerLines(text).map((l) => l.trim());
+    if (!list.length) return showError($('bulk-error'), '沒有可新增的情境卡');
+    if (!Array.isArray(state.pack.imageQuestions)) state.pack.imageQuestions = [];
+    change(`批次新增 ${list.length} 張情境卡`);
+    state.pack.imageQuestions.push(...list);
+    jumpListToLastPage('image-questions');
+    renderImageQuestions();
+    toast(`已新增 ${list.length} 張情境卡`);
+  } else if (bulkKind === 'image-answers') {
+    const lines = parseAnswerLines(text).map((l) => l.trim());
+    const cards = [];
+    for (const line of lines) {
+      const parts = line.split(/[\t,]/).map((s) => s.trim());
+      if (!parts[0]) continue;
+      cards.push(createImageAnswer(parts[0], parts[1] || 500, parts[2] || 500));
+    }
+    if (!cards.length) return showError($('bulk-error'), '沒有可新增的圖片卡');
+    if (!Array.isArray(state.pack.imageAnswers)) state.pack.imageAnswers = [];
+    change(`批次新增 ${cards.length} 張圖片卡`);
+    state.pack.imageAnswers.push(...cards);
+    jumpListToLastPage('image-answers');
+    renderImageAnswers();
+    toast(`已新增 ${cards.length} 張圖片卡`);
   } else {
     const { questions, errors } = parseFlexibleQuestionLines(text);
     const invalid = questions
@@ -1567,7 +1981,10 @@ function addImported(result, source) {
     importedStyle: result.inputStyle,
     origin: createOrigin(OriginType.IMPORT, source),
   });
-  return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案，格式為${STYLE_NAMES[result.inputStyle]}`;
+  const imgSummary = ((result.pack.imageQuestions?.length ?? 0) > 0 || (result.pack.imageAnswers?.length ?? 0) > 0)
+    ? `、${result.pack.imageQuestions?.length ?? 0} 張情境卡、${result.pack.imageAnswers?.length ?? 0} 張圖片卡`
+    : '';
+  return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案${imgSummary}，格式為${STYLE_NAMES[result.inputStyle]}`;
 }
 
 function finishImport(messages) {
@@ -1587,15 +2004,26 @@ function isSettingsText(text) {
 }
 
 function showImportReport(report) {
+  const dupIA = report.duplicateImageAnswers ?? [];
+  const dupIQ = report.duplicateImageQuestions ?? [];
+  const addIA = report.addedImageAnswers ?? 0;
+  const addIQ = report.addedImageQuestions ?? 0;
+
+  const addedParts = [];
+  if (report.addedAnswers || report.addedQuestions || (!addIA && !addIQ)) {
+    addedParts.push(`${report.addedAnswers} 個答案 ／ ${report.addedQuestions} 個題目`);
+  }
+  if (addIA || addIQ) addedParts.push(`${addIQ} 張情境卡 ／ ${addIA} 張圖片卡`);
+
+  const skippedParts = [];
+  if (report.duplicateAnswers.length || report.duplicateQuestions.length || (!dupIA.length && !dupIQ.length)) {
+    skippedParts.push(`${report.duplicateAnswers.length} 個答案 ／ ${report.duplicateQuestions.length} 個題目`);
+  }
+  if (dupIA.length || dupIQ.length) skippedParts.push(`${dupIQ.length} 張情境卡 ／ ${dupIA.length} 張圖片卡`);
+
   $('import-report-badges').replaceChildren(
-    el('span', {
-      class: 'report-badge added',
-      textContent: `新增：${report.addedAnswers} 個答案 ／ ${report.addedQuestions} 個題目`,
-    }),
-    el('span', {
-      class: 'report-badge skipped',
-      textContent: `跳過重複：${report.duplicateAnswers.length} 個答案 ／ ${report.duplicateQuestions.length} 個題目`,
-    }),
+    el('span', { class: 'report-badge added', textContent: `新增：${addedParts.join(' ・ ')}` }),
+    el('span', { class: 'report-badge skipped', textContent: `跳過重複：${skippedParts.join(' ・ ')}` }),
   );
 
   const sections = [];
@@ -1613,8 +2041,40 @@ function showImportReport(report) {
         ...report.duplicateQuestions.map((q) => el('li', { textContent: questionToText(q) }))),
     ));
   }
+  if (dupIQ.length) {
+    sections.push(el('div', {},
+      el('h3', { textContent: `重複的情境卡（${dupIQ.length} 張）` }),
+      el('ul', { class: 'report-q-list' },
+        ...dupIQ.map((q) => el('li', { textContent: q }))),
+    ));
+  }
+  if (dupIA.length) {
+    sections.push(el('div', {},
+      el('h3', { textContent: `重複的圖片卡（${dupIA.length} 張）` }),
+      el('div', { class: 'report-img-chips' },
+        ...dupIA.map((u) => el('div', { class: 'report-url-item', textContent: u }))),
+    ));
+  }
   $('import-report-details').replaceChildren(...sections);
   $('dlg-import-report').showModal();
+}
+
+function hasImportDuplicates(report) {
+  return report.duplicateAnswers.length > 0 ||
+    report.duplicateQuestions.length > 0 ||
+    (report.duplicateImageAnswers?.length ?? 0) > 0 ||
+    (report.duplicateImageQuestions?.length ?? 0) > 0;
+}
+
+function formatImportSuccessToast(report) {
+  const parts = [];
+  if (report.addedQuestions || report.addedAnswers) {
+    parts.push(`${report.addedQuestions} 個題目、${report.addedAnswers} 個答案`);
+  }
+  if (report.addedImageQuestions || report.addedImageAnswers) {
+    parts.push(`${report.addedImageQuestions} 張情境卡、${report.addedImageAnswers} 張圖片卡`);
+  }
+  return parts.length ? `匯入成功！新增 ${parts.join('、')}` : '匯入完成，沒有新增任何項目';
 }
 
 function confirmImport() {
@@ -1638,10 +2098,10 @@ function confirmImport() {
     $('dlg-import').close();
     renderAll();
     saveNow();
-    if (report.duplicateAnswers.length || report.duplicateQuestions.length) {
+    if (hasImportDuplicates(report)) {
       showImportReport(report);
     } else {
-      toast(`匯入成功！新增 ${report.addedQuestions} 個題目、${report.addedAnswers} 個答案`, undoAction(currentHistoryId()));
+      toast(formatImportSuccessToast(report), undoAction(currentHistoryId()));
     }
     return;
   }
@@ -1681,10 +2141,10 @@ async function importFiles(files) {
       renderAll();
       saveNow();
       if (failed.length) notice(failed.map((f) => `部分檔案匯入失敗 ${f}`));
-      if (report.duplicateAnswers.length || report.duplicateQuestions.length) {
+      if (hasImportDuplicates(report)) {
         showImportReport(report);
       } else {
-        toast(`匯入成功！新增 ${report.addedQuestions} 個題目、${report.addedAnswers} 個答案`, undoAction(currentHistoryId()));
+        toast(formatImportSuccessToast(report), undoAction(currentHistoryId()));
       }
     } else if (failed.length) {
       notice(failed.map((f) => `匯入失敗 ${f}`));
@@ -1755,10 +2215,12 @@ function updateExportText() {
   }
 
   const overLimit = state.pack.answers.length > MAX_ANSWERS_PER_PACK ||
-    state.pack.questions.length > MAX_QUESTIONS_PER_PACK;
+    state.pack.questions.length > MAX_QUESTIONS_PER_PACK ||
+    (state.pack.imageAnswers?.length ?? 0) > MAX_ANSWERS_PER_PACK ||
+    (state.pack.imageQuestions?.length ?? 0) > MAX_QUESTIONS_PER_PACK;
   const limitNotice = $('export-limit-notice');
   if (overLimit && mode === 'single') {
-    limitNotice.textContent = `提醒：此卡包共有 ${state.pack.questions.length} 題、${state.pack.answers.length} 個答案，超過單包上限（${MAX_QUESTIONS_PER_PACK} 題／${MAX_ANSWERS_PER_PACK} 答），建議切換至「自動分包」匯出。`;
+    limitNotice.textContent = `提醒：此卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 題或情境／${MAX_ANSWERS_PER_PACK} 答或圖片），建議切換至「自動分包」匯出。`;
     limitNotice.hidden = false;
   } else {
     limitNotice.hidden = true;
@@ -1769,7 +2231,7 @@ function updateExportText() {
   } else if (mode === 'chunks') {
     const chunks = splitPack(state.pack);
     $('export-chunks-summary').textContent =
-      `依單包上限（${MAX_ANSWERS_PER_PACK} 個答案／${MAX_QUESTIONS_PER_PACK} 個題目）共拆分為 ${chunks.length} 個編號卡包，可逐一點擊複製或一次下載全部檔案：`;
+      `依單包上限（${MAX_ANSWERS_PER_PACK} 個答案或圖片／${MAX_QUESTIONS_PER_PACK} 個題目或情境）共拆分為 ${chunks.length} 個編號卡包，可逐一點擊複製或一次下載全部檔案：`;
     $('export-chunks-list').replaceChildren(...chunks.map((chunk) => {
       const copyBtn = el('button', {
         type: 'button',
@@ -1786,17 +2248,24 @@ function updateExportText() {
           toast('無法自動複製，請改用下載分包檔案');
         }
       });
+      const subParts = [`${chunk.pack.questions.length} 題・${chunk.pack.answers.length} 答`];
+      if ((chunk.pack.imageQuestions?.length ?? 0) > 0 || (chunk.pack.imageAnswers?.length ?? 0) > 0) {
+        subParts.push(`${chunk.pack.imageQuestions?.length ?? 0} 情・${chunk.pack.imageAnswers?.length ?? 0} 圖`);
+      }
       return el('li', { class: 'chunk-item' },
         el('div', { class: 'chunk-meta' },
           el('span', { class: 'chunk-title', textContent: chunk.label }),
-          el('span', { class: 'chunk-sub', textContent: `${chunk.pack.questions.length} 題・${chunk.pack.answers.length} 答` }),
+          el('span', { class: 'chunk-sub', textContent: subParts.join('・') }),
         ),
         copyBtn,
       );
     }));
   } else if (mode === 'html') {
+    const iq = state.pack.imageQuestions?.length ?? 0;
+    const ia = state.pack.imageAnswers?.length ?? 0;
+    const extra = (iq || ia) ? `、${iq} 張情境卡、${ia} 張圖片卡` : '';
     $('export-html-summary').textContent =
-      `將「${packDisplayName(state.pack)}」（${state.pack.questions.length} 題、${state.pack.answers.length} 個答案，含 <#RRGGBB> 文字顏色與即時搜尋）匯出為獨立 HTML 網頁檔案，方便瀏覽與分享。`;
+      `將「${packDisplayName(state.pack)}」（${state.pack.questions.length} 題、${state.pack.answers.length} 個答案${extra}，含 <#RRGGBB> 文字顏色與即時搜尋）匯出為獨立 HTML 網頁檔案，方便瀏覽與分享。`;
   }
 }
 
@@ -3183,8 +3652,25 @@ function initDesktop() {
 /* 填空派對：單人試玩模式與造句歷史紀錄                                */
 /* ------------------------------------------------------------------ */
 
-function isPackPlayable(pack) {
+function isTextPackPlayable(pack) {
   return (pack?.questions?.length ?? 0) > 0 && (pack?.answers?.length ?? 0) > 0;
+}
+
+function isImagePackPlayable(pack) {
+  return (pack?.imageQuestions?.length ?? 0) > 0 && (pack?.imageAnswers?.length ?? 0) > 0;
+}
+
+function isPackPlayable(pack) {
+  return isTextPackPlayable(pack) || isImagePackPlayable(pack);
+}
+
+function resolvePreferredGameMode(pack, currentMode = state.gameMode) {
+  const hasText = isTextPackPlayable(pack);
+  const hasImage = isImagePackPlayable(pack);
+  if (currentMode === 'image' && hasImage) return 'image';
+  if (currentMode === 'text' && hasText) return 'text';
+  if (hasImage && !hasText) return 'image';
+  return 'text';
 }
 
 function getSessionStore() {
@@ -3197,15 +3683,19 @@ function getSessionStore() {
 
 function ensureGameRound({ forceNew = false } = {}) {
   const entryId = state.entry.id;
+  const mode = resolvePreferredGameMode(state.pack, state.gameMode);
+  state.gameMode = mode;
   if (!forceNew) {
     const saved = loadPlaySession(getSessionStore(), entryId);
-    if (saved) {
+    if (saved && (saved.mode ?? 'text') === mode) {
       state.gameRound = saved;
       return saved;
     }
   }
-  const prevQuestion = state.gameRound?.question ?? null;
-  state.gameRound = createRoundState(state.pack, { prevQuestion });
+  const prevQuestion = state.gameRound?.mode === mode ? state.gameRound.question : null;
+  state.gameRound = mode === 'image'
+    ? createImageRoundState(state.pack, { prevQuestion })
+    : createRoundState(state.pack, { prevQuestion });
   savePlaySession(getSessionStore(), entryId, state.gameRound);
   return state.gameRound;
 }
@@ -3214,11 +3704,12 @@ function openGameView() {
   if (!isPackPlayable(state.pack)) {
     const playable = state.library.entries.find((e) => isPackPlayable(e.pack));
     if (!playable) {
-      toast('目前卡包的題目或答案不足（需至少 1 題與 1 個答案），請先新增卡牌！');
+      toast('目前卡包的卡牌不足（文字模式需至少 1 題＋1 答；圖片模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
       return;
     }
     switchPack(playable.id);
   }
+  state.gameMode = resolvePreferredGameMode(state.pack, state.gameMode);
   state.view = 'game';
   document.querySelector('.layout').hidden = true;
   document.querySelector('.footer').hidden = true;
@@ -3247,10 +3738,14 @@ function renderGamePackSelect() {
   const select = $('game-pack-select');
   select.replaceChildren(...state.library.entries.map((e) => {
     const playable = isPackPlayable(e.pack);
+    const iq = e.pack.imageQuestions?.length ?? 0;
+    const ia = e.pack.imageAnswers?.length ?? 0;
+    const counts = [`${e.pack.questions.length} 題・${e.pack.answers.length} 答`];
+    if (iq || ia) counts.push(`${iq} 情・${ia} 圖`);
     return el('option', {
       value: e.id,
       disabled: !playable,
-      textContent: `${packDisplayName(e.pack)}（${e.pack.questions.length} 題・${e.pack.answers.length} 答）${playable ? '' : ' — 卡牌不足'}`,
+      textContent: `${packDisplayName(e.pack)}（${counts.join('・')}）${playable ? '' : ' — 卡牌不足'}`,
     });
   }));
   select.value = state.entry.id;
@@ -3283,17 +3778,58 @@ function createSlotElement(answer, slotIndex, isActive, isSubmitted) {
   });
 }
 
+function createImageSlotElement(card, isActive, isSubmitted) {
+  if (card && typeof card === 'object' && card.url) {
+    const img = el('img', { src: card.url, alt: '已選圖片卡', crossOrigin: 'anonymous' });
+    const node = el('button', {
+      type: 'button',
+      class: `game-slot game-image-slot filled${isSubmitted ? '' : ' removable'}`,
+      disabled: isSubmitted,
+      title: isSubmitted ? '' : '點擊將此圖片卡退回手牌',
+    }, img);
+    if (!isSubmitted) {
+      node.addEventListener('click', () => {
+        if (removeSlotAnswer(state.gameRound, 0)) {
+          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+          renderGameView();
+        }
+      });
+    }
+    return node;
+  }
+  return el('span', {
+    class: `game-slot game-image-slot ${isActive ? 'empty-active' : 'empty-waiting'}`,
+    textContent: isActive ? '請選擇圖片卡' : '等待填空',
+  });
+}
+
 function renderGameView() {
   if (state.view !== 'game') return;
   renderGamePackSelect();
+
+  const hasText = isTextPackPlayable(state.pack);
+  const hasImage = isImagePackPlayable(state.pack);
+  const modeSwitch = $('game-mode-switch');
+  modeSwitch.hidden = !(hasText && hasImage);
+  const mode = resolvePreferredGameMode(state.pack, state.gameMode);
+  state.gameMode = mode;
+  $('game-mode-text').classList.toggle('active', mode === 'text');
+  $('game-mode-text').setAttribute('aria-pressed', String(mode === 'text'));
+  $('game-mode-image').classList.toggle('active', mode === 'image');
+  $('game-mode-image').setAttribute('aria-pressed', String(mode === 'image'));
+
   const historyRecords = loadPlayHistory(storage, state.entry.id);
   $('game-history-count').textContent = historyRecords.length;
 
-  const round = state.gameRound ?? ensureGameRound();
+  const round = state.gameRound && (state.gameRound.mode ?? 'text') === mode
+    ? state.gameRound
+    : ensureGameRound();
   const sentence = $('game-sentence');
-  if (!round || !round.question) {
-    sentence.replaceChildren(el('span', { textContent: '題庫或答案卡為空，請先返回編輯器新增卡牌！' }));
-    $('game-hand').replaceChildren();
+  const handWrap = $('game-hand');
+  if (!round || round.question === null || round.question === undefined) {
+    sentence.replaceChildren(el('span', { textContent: '卡牌不足，請先返回編輯器新增卡牌！' }));
+    handWrap.replaceChildren();
+    handWrap.classList.remove('game-image-hand');
     $('game-submit').hidden = false;
     $('game-submit').disabled = true;
     $('game-next').hidden = true;
@@ -3302,16 +3838,24 @@ function renderGameView() {
   }
 
   const { question, blanksCount, selectedAnswers, isSubmitted, hand } = round;
-  const firstEmpty = selectedAnswers.findIndex((a) => a === null);
-  const parts = [];
-  if (question.segmentA) parts.push(el('span', { textContent: question.segmentA }));
-  parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted));
-  if (question.segmentB) parts.push(el('span', { textContent: question.segmentB }));
-  if (blanksCount === 2) {
-    parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted));
-    if (question.segmentC) parts.push(el('span', { textContent: question.segmentC }));
+  if (mode === 'image') {
+    const prompt = el('div', { class: 'game-image-prompt', textContent: String(question) });
+    const slot = createImageSlotElement(selectedAnswers[0], !isSubmitted && selectedAnswers[0] === null, isSubmitted);
+    sentence.replaceChildren(el('div', { class: 'game-image-question-wrap' }, prompt, slot));
+    handWrap.classList.add('game-image-hand');
+  } else {
+    const firstEmpty = selectedAnswers.findIndex((a) => a === null);
+    const parts = [];
+    if (question.segmentA) parts.push(el('span', { textContent: question.segmentA }));
+    parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted));
+    if (question.segmentB) parts.push(el('span', { textContent: question.segmentB }));
+    if (blanksCount === 2) {
+      parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted));
+      if (question.segmentC) parts.push(el('span', { textContent: question.segmentC }));
+    }
+    sentence.replaceChildren(...parts);
+    handWrap.classList.remove('game-image-hand');
   }
-  sentence.replaceChildren(...parts);
 
   $('game-refresh-question').disabled = isSubmitted;
   $('game-redraw-hand').disabled = isSubmitted;
@@ -3322,28 +3866,59 @@ function renderGameView() {
 
   $('game-hand-count').textContent = hand.length;
   const slotsFull = selectedAnswers.every((a) => a !== null);
-  $('game-hand').replaceChildren(...hand.map((ans, idx) => {
-    const parsed = parseColoredText(ans);
-    const span = el('span', { textContent: parsed.text });
-    if (parsed.color) span.style.color = parsed.color;
-    const cardBtn = el('button', {
-      type: 'button',
-      class: 'game-answer-card',
-      disabled: isSubmitted || slotsFull,
-    }, span);
-    cardBtn.addEventListener('click', () => {
-      if (selectHandAnswer(state.gameRound, idx)) {
-        savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
-        renderGameView();
-      }
-    });
-    return cardBtn;
-  }));
+
+  if (mode === 'image') {
+    handWrap.replaceChildren(...hand.map((card, idx) => {
+      const loadingHint = el('div', { class: 'img-loading', textContent: '載入中…' });
+      const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, crossOrigin: 'anonymous', loading: 'lazy' });
+      img.addEventListener('load', () => {
+        img.classList.add('loaded');
+        loadingHint.hidden = true;
+      });
+      img.addEventListener('error', () => {
+        loadingHint.hidden = false;
+        loadingHint.textContent = '載入失敗';
+      });
+      const cardBtn = el('button', {
+        type: 'button',
+        class: 'game-answer-card game-image-card',
+        disabled: isSubmitted || slotsFull,
+      }, loadingHint, img);
+      cardBtn.addEventListener('click', () => {
+        if (selectHandAnswer(state.gameRound, idx)) {
+          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+          renderGameView();
+        }
+      });
+      return cardBtn;
+    }));
+  } else {
+    handWrap.replaceChildren(...hand.map((ans, idx) => {
+      const parsed = parseColoredText(ans);
+      const span = el('span', { textContent: parsed.text });
+      if (parsed.color) span.style.color = parsed.color;
+      const cardBtn = el('button', {
+        type: 'button',
+        class: 'game-answer-card',
+        disabled: isSubmitted || slotsFull,
+      }, span);
+      cardBtn.addEventListener('click', () => {
+        if (selectHandAnswer(state.gameRound, idx)) {
+          savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
+          renderGameView();
+        }
+      });
+      return cardBtn;
+    }));
+  }
 }
 
-function downloadRecordImage(record) {
+async function downloadRecordImage(record) {
   try {
-    const dataUrl = renderRecordToDataUrl(record, { packLabel: packDisplayName(state.pack) });
+    const isImage = record?.mode === 'image' || typeof record?.question === 'string';
+    const dataUrl = isImage
+      ? await renderImageRecordToDataUrl(record, { packLabel: packDisplayName(state.pack) })
+      : renderRecordToDataUrl(record, { packLabel: packDisplayName(state.pack) });
     const a = el('a', {
       href: dataUrl,
       download: `填空派對-${safeFilename(state.pack.label)}-${record.timestamp || Date.now()}.jpg`,
@@ -3362,20 +3937,34 @@ function renderPlayHistoryModal() {
   $('play-history-empty').hidden = records.length > 0;
   $('play-history-clear').disabled = records.length === 0;
   $('play-history-list').replaceChildren(...records.map((rec) => {
-    const q = rec.question ?? { segmentA: '', segmentB: '', segmentC: '' };
-    const sentence = el('div', { class: 'play-history-sentence' });
-    if (q.segmentA) sentence.append(el('span', { textContent: q.segmentA }));
-    const a0 = parseColoredText(rec.answers?.[0] ?? '');
-    const chip0 = el('span', { class: 'play-history-ans', textContent: a0.text });
-    if (a0.color) chip0.style.color = a0.color;
-    sentence.append(chip0);
-    if (q.segmentB) sentence.append(el('span', { textContent: q.segmentB }));
-    if (questionBlankCount(q) === 2 && (rec.answers?.length ?? 0) > 1) {
-      const a1 = parseColoredText(rec.answers[1] ?? '');
-      const chip1 = el('span', { class: 'play-history-ans', textContent: a1.text });
-      if (a1.color) chip1.style.color = a1.color;
-      sentence.append(chip1);
-      if (q.segmentC) sentence.append(el('span', { textContent: q.segmentC }));
+    const isImage = rec?.mode === 'image' || typeof rec?.question === 'string';
+    let body;
+    if (isImage) {
+      const imgUrl = String(rec.answers?.[0]?.url ?? '');
+      body = el('div', { class: 'game-image-question-wrap' },
+        el('div', { class: 'play-history-sentence', textContent: String(rec.question ?? '') }),
+        imgUrl
+          ? el('div', { class: 'play-history-img-wrap' },
+              el('img', { src: imgUrl, alt: '答案圖片', class: 'play-history-img', crossOrigin: 'anonymous', loading: 'lazy' }))
+          : el('span', { class: 'hint', textContent: '（無圖片）' }),
+      );
+    } else {
+      const q = rec.question ?? { segmentA: '', segmentB: '', segmentC: '' };
+      const sentence = el('div', { class: 'play-history-sentence' });
+      if (q.segmentA) sentence.append(el('span', { textContent: q.segmentA }));
+      const a0 = parseColoredText(rec.answers?.[0] ?? '');
+      const chip0 = el('span', { class: 'play-history-ans', textContent: a0.text });
+      if (a0.color) chip0.style.color = a0.color;
+      sentence.append(chip0);
+      if (q.segmentB) sentence.append(el('span', { textContent: q.segmentB }));
+      if (questionBlankCount(q) === 2 && (rec.answers?.length ?? 0) > 1) {
+        const a1 = parseColoredText(rec.answers[1] ?? '');
+        const chip1 = el('span', { class: 'play-history-ans', textContent: a1.text });
+        if (a1.color) chip1.style.color = a1.color;
+        sentence.append(chip1);
+        if (q.segmentC) sentence.append(el('span', { textContent: q.segmentC }));
+      }
+      body = sentence;
     }
 
     const saveBtn = el('button', { type: 'button', textContent: '⬇ 儲存為圖片' });
@@ -3385,30 +3974,51 @@ function renderPlayHistoryModal() {
       ? new Date(rec.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
       : '';
     const foot = el('div', { class: 'play-history-foot' },
-      el('span', { textContent: timeText }),
+      el('span', { textContent: `${isImage ? '圖片模式・' : ''}${timeText}` }),
       saveBtn,
     );
-    return el('li', { class: 'play-history-item' }, sentence, foot);
+    return el('li', { class: 'play-history-item' }, body, foot);
   }));
 }
 
 function bindGameMode() {
   $('btn-play').addEventListener('click', toggleGameView);
   $('game-back').addEventListener('click', closeGameView);
+  $('game-mode-text').addEventListener('click', () => {
+    if (state.gameMode === 'text' || !isTextPackPlayable(state.pack)) return;
+    state.gameMode = 'text';
+    state.gameRound = null;
+    ensureGameRound({ forceNew: true });
+    renderGameView();
+  });
+  $('game-mode-image').addEventListener('click', () => {
+    if (state.gameMode === 'image' || !isImagePackPlayable(state.pack)) return;
+    state.gameMode = 'image';
+    state.gameRound = null;
+    ensureGameRound({ forceNew: true });
+    renderGameView();
+  });
   $('game-pack-select').addEventListener('change', (e) => {
     switchPack(e.target.value);
     state.gameRound = null;
+    state.gameMode = resolvePreferredGameMode(state.pack, state.gameMode);
     ensureGameRound();
     renderGameView();
   });
   $('game-refresh-question').addEventListener('click', () => {
-    if (refreshRoundQuestion(state.gameRound, state.pack)) {
+    const ok = state.gameMode === 'image'
+      ? refreshImageRoundQuestion(state.gameRound, state.pack)
+      : refreshRoundQuestion(state.gameRound, state.pack);
+    if (ok) {
       savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
       renderGameView();
     }
   });
   $('game-redraw-hand').addEventListener('click', () => {
-    if (redrawRoundHand(state.gameRound, state.pack)) {
+    const ok = state.gameMode === 'image'
+      ? redrawImageRoundHand(state.gameRound, state.pack)
+      : redrawRoundHand(state.gameRound, state.pack);
+    if (ok) {
       savePlaySession(getSessionStore(), state.entry.id, state.gameRound);
       renderGameView();
     }
@@ -3430,6 +4040,7 @@ function bindGameMode() {
     if (!state.gameRound?.isSubmitted) return;
     const records = loadPlayHistory(storage, state.entry.id);
     const matched = records.find((r) => r.id === state.gameRound.lastRecordId) ?? {
+      mode: state.gameRound.mode ?? 'text',
       question: state.gameRound.question,
       answers: state.gameRound.selectedAnswers.filter((a) => a !== null),
       timestamp: Date.now(),
@@ -3652,14 +4263,18 @@ function init() {
 
   $('bulk-questions').addEventListener('click', () => openBulk('questions'));
   $('bulk-answers').addEventListener('click', () => openBulk('answers'));
+  $('bulk-image-questions').addEventListener('click', () => openBulk('image-questions'));
+  $('bulk-image-answers').addEventListener('click', () => openBulk('image-answers'));
   $('bulk-confirm').addEventListener('click', confirmBulk);
 
-  for (const name of ['questions', 'answers']) {
+  for (const name of ALL_TABS) {
     $(`tab-${name}`).addEventListener('click', () => selectTab(name));
   }
   document.querySelector('.tabs').addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const next = state.tab === 'questions' ? 'answers' : 'questions';
+    const cur = ALL_TABS.indexOf(state.tab);
+    const nextIdx = (cur + (e.key === 'ArrowRight' ? 1 : -1) + ALL_TABS.length) % ALL_TABS.length;
+    const next = ALL_TABS[nextIdx];
     selectTab(next);
     $(`tab-${next}`).focus();
   });

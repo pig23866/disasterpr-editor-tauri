@@ -1147,3 +1147,280 @@ input[type="color"] {
 .onboarding-actions {
   width: 100%;
 }
+
+/* ---------- 圖片卡包系統（情境卡、圖片卡、圖片試玩模式） ---------- */
+
+.tabs {
+  flex-wrap: wrap;
+}
+.add-image-answer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.img-dim-input {
+  width: 92px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  flex: none;
+}
+.img-dim-input:focus {
+  border-color: var(--accent);
+}
+.image-add-preview {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.image-add-preview img {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #28a89b;
+  border: 2px solid #fde047;
+  padding: 4px;
+}
+.image-answer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+.image-card-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
+}
+.image-card-item.has-error {
+  border-color: var(--error);
+  background: var(--error-soft);
+}
+.image-card-item.has-warning {
+  border-color: var(--warning);
+}
+.image-card-item.selectable {
+  cursor: pointer;
+}
+.image-card-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.image-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.image-card-head .idx {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.image-card-head .delete {
+  min-height: 28px;
+  width: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1rem;
+}
+.image-card-head .delete:hover {
+  color: var(--error);
+  background: var(--error-soft);
+}
+.image-thumb-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  background: #28a89b;
+  border: 3px solid #fde047;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 4px;
+}
+.image-thumb-wrap .img-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.8);
+  text-align: center;
+  padding: 8px;
+}
+.image-thumb-wrap img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.image-thumb-wrap img.loaded {
+  opacity: 1;
+}
+.image-card-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.image-card-fields input[type="text"] {
+  font-size: 0.8rem;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+.image-card-dims {
+  display: flex;
+  gap: 6px;
+}
+.image-card-dims input[type="number"] {
+  width: 50%;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+}
+.image-card-item .msg {
+  font-size: 0.78rem;
+  margin: 0;
+}
+.image-card-item.has-error .msg { color: var(--error); }
+.image-card-item.has-warning .msg { color: var(--warning); }
+
+/* 試玩模式：圖片模式切換與版面 */
+.game-mode-switch {
+  margin-bottom: 0;
+}
+.game-image-question-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.game-image-prompt {
+  width: 100%;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  border: 2px solid var(--border);
+  text-align: center;
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.game-slot.game-image-slot {
+  min-width: 180px;
+  min-height: 140px;
+  padding: 8px;
+  border-radius: 16px;
+  max-width: 420px;
+  width: 100%;
+}
+.game-slot.game-image-slot img {
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.game-hand.game-image-hand {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+.game-answer-card.game-image-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 6px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.game-answer-card.game-image-card img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.game-answer-card.game-image-card img.loaded {
+  opacity: 1;
+}
+.game-answer-card.game-image-card .img-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+.play-history-img-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 8px;
+  border: 2px solid #28a89b;
+}
+.play-history-img {
+  max-width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.report-img-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.report-url-item {
+  font-size: 0.8rem;
+  word-break: break-all;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+@media (max-width: 640px) {
+  .add-image-answer-form .add-bar {
+    flex-wrap: wrap;
+  }
+  .img-dim-input {
+    width: calc(50% - 4px);
+  }
+  .game-hand.game-image-hand {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

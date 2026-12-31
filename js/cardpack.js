@@ -316,8 +316,8 @@ export function fromJSON(data) {
   if (typeof data.deckShelfData === 'string') {
     throw new CardPackError('這是遊戲設定檔（存檔），請使用「遊戲設定檔」功能開啟');
   }
-  if (!('answers' in data) && !('questions' in data)) {
-    throw new CardPackError('找不到 answers 或 questions 欄位，看起來不是遊戲匯出的卡包');
+  if (!('answers' in data) && !('questions' in data) && !('imageAnswers' in data) && !('imageQuestions' in data)) {
+    throw new CardPackError('找不到 answers、questions、imageAnswers 或 imageQuestions 欄位，看起來不是遊戲匯出的卡包');
   }
 
   const pack = {};
@@ -387,19 +387,34 @@ export function fromJSON(data) {
     return { ...q, ...createQuestion(q) };
   });
 
-  // 圖片卡包內容：本版不支援編輯，但原樣保留
-  for (const key of ['imageAnswers', 'imageQuestions']) {
-    const v = data[key] ?? [];
-    if (!Array.isArray(v)) {
-      throw new CardPackError(`${key} 必須是陣列，收到的是${typeName(v)}`);
+  // 圖片卡包內容：支援編輯與驗證
+  const rawImageAnswers = data.imageAnswers ?? [];
+  if (!Array.isArray(rawImageAnswers)) {
+    throw new CardPackError(`imageAnswers 必須是陣列，收到的是${typeName(rawImageAnswers)}`);
+  }
+  pack.imageAnswers = rawImageAnswers.map((item, i) => {
+    if (typeof item === 'string') {
+      return createImageAnswer(item);
     }
-    pack[key] = structuredClone(v);
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new CardPackError(`第 ${i + 1} 個圖片答案必須是物件，收到的是${typeName(item)}`);
+    }
+    if (typeof item.url !== 'string') {
+      throw new CardPackError(`第 ${i + 1} 個圖片答案缺少 url 字串欄位`);
+    }
+    return { ...structuredClone(item), ...createImageAnswer(item.url, item.width, item.height) };
+  });
+
+  const rawImageQuestions = data.imageQuestions ?? [];
+  if (!Array.isArray(rawImageQuestions)) {
+    throw new CardPackError(`imageQuestions 必須是陣列，收到的是${typeName(rawImageQuestions)}`);
   }
-  if (pack.imageAnswers.length || pack.imageQuestions.length) {
-    notices.push(
-      `此卡包含有圖片內容（${pack.imageAnswers.length} 個圖片答案、${pack.imageQuestions.length} 個圖片題目），目前版本無法編輯，匯出時會原樣保留`,
-    );
-  }
+  pack.imageQuestions = rawImageQuestions.map((q, i) => {
+    if (typeof q !== 'string') {
+      throw new CardPackError(`第 ${i + 1} 個情境卡（圖片題目）必須是字串，收到的是${typeName(q)}`);
+    }
+    return q;
+  });
 
   // 保留未知欄位
   const unknownKeys = Object.keys(data).filter((k) => !PACK_KEYS.includes(k));
@@ -543,8 +558,60 @@ export function validateQuestion(question) {
 }
 
 /**
+ * 建立圖片答案卡物件。
+ * @param {string} url 圖片網址
+ * @param {number} [width]
+ * @param {number} [height]
+ * @returns {{url: string, width: number, height: number}}
+ */
+export function createImageAnswer(url = '', width = 500, height = 500) {
+  const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 500;
+  };
+  return {
+    url: String(url ?? ''),
+    width: num(width),
+    height: num(height),
+  };
+}
+
+/** 圖片答案的比對鍵：忽略前後空白 */
+export function imageAnswerKey(item) {
+  return String(item?.url ?? '').trim();
+}
+
+/** 情境卡（圖片題目）的比對鍵：忽略前後空白 */
+export function imageQuestionKey(q) {
+  return String(q ?? '').trim();
+}
+
+/**
+ * 驗證單一情境卡（圖片題目）。
+ * @returns {string[]}
+ */
+export function validateImageQuestion(question) {
+  if (typeof question !== 'string') return ['情境卡必須是字串'];
+  if (question.length === 0) return ['情境卡不能是空的'];
+  if (isWhitespaceOnly(question)) return ['情境卡不能只有空格'];
+  return [];
+}
+
+/**
+ * 驗證單一圖片答案卡。
+ * @returns {string[]}
+ */
+export function validateImageAnswer(card) {
+  if (!card || typeof card !== 'object') return ['圖片卡必須是物件'];
+  const url = String(card.url ?? '');
+  if (url.length === 0) return ['圖片網址不能是空的'];
+  if (isWhitespaceOnly(url)) return ['圖片網址不能只有空格'];
+  return [];
+}
+
+/**
  * 驗證整個卡包。
- * @returns {{severity: 'error'|'warning', kind: 'pack'|'answer'|'question', index: number|null, field: string|null, message: string}[]}
+ * @returns {{severity: 'error'|'warning', kind: 'pack'|'answer'|'question'|'imageAnswer'|'imageQuestion', index: number|null, field: string|null, message: string}[]}
  */
 export function validatePack(pack) {
   const issues = [];
@@ -554,11 +621,26 @@ export function validatePack(pack) {
   if (isBlank(pack.label)) {
     add(Severity.ERROR, 'pack', null, 'label', '卡包名稱不能是空的或只有空格');
   }
-  if (!pack.answers.length) add(Severity.WARNING, 'pack', null, 'answers', '卡包沒有任何答案');
-  if (!pack.questions.length) add(Severity.WARNING, 'pack', null, 'questions', '卡包沒有任何題目');
+
+  const hasText = (pack.answers?.length ?? 0) > 0 || (pack.questions?.length ?? 0) > 0;
+  const hasImage = (pack.imageAnswers?.length ?? 0) > 0 || (pack.imageQuestions?.length ?? 0) > 0;
+
+  if (!hasText && !hasImage) {
+    add(Severity.WARNING, 'pack', null, 'answers', '卡包沒有任何答案');
+    add(Severity.WARNING, 'pack', null, 'questions', '卡包沒有任何題目');
+  } else {
+    if (hasText) {
+      if (!pack.answers.length) add(Severity.WARNING, 'pack', null, 'answers', '文字卡包沒有任何答案');
+      if (!pack.questions.length) add(Severity.WARNING, 'pack', null, 'questions', '文字卡包沒有任何題目');
+    }
+    if (hasImage) {
+      if (!(pack.imageAnswers?.length)) add(Severity.WARNING, 'pack', null, 'imageAnswers', '圖片卡包沒有任何圖片卡');
+      if (!(pack.imageQuestions?.length)) add(Severity.WARNING, 'pack', null, 'imageQuestions', '圖片卡包沒有任何情境卡');
+    }
+  }
 
   const seenAnswers = new Map();
-  pack.answers.forEach((a, i) => {
+  (pack.answers ?? []).forEach((a, i) => {
     for (const msg of validateAnswer(a)) add(Severity.ERROR, 'answer', i, null, msg);
     if (!isBlank(a)) {
       const key = answerKey(a);
@@ -571,7 +653,7 @@ export function validatePack(pack) {
   });
 
   const seenQuestions = new Map();
-  pack.questions.forEach((q, i) => {
+  (pack.questions ?? []).forEach((q, i) => {
     for (const e of validateQuestion(q)) add(Severity.ERROR, 'question', i, e.field, e.message);
     const key = questionKey(q);
     if (key !== EMPTY_QUESTION_KEY) {
@@ -579,6 +661,32 @@ export function validatePack(pack) {
         add(Severity.WARNING, 'question', i, null, `與第 ${seenQuestions.get(key) + 1} 個題目重複`);
       } else {
         seenQuestions.set(key, i);
+      }
+    }
+  });
+
+  const seenImageQuestions = new Map();
+  (pack.imageQuestions ?? []).forEach((q, i) => {
+    for (const msg of validateImageQuestion(q)) add(Severity.ERROR, 'imageQuestion', i, null, msg);
+    if (!isBlank(q)) {
+      const key = imageQuestionKey(q);
+      if (seenImageQuestions.has(key)) {
+        add(Severity.WARNING, 'imageQuestion', i, null, `與第 ${seenImageQuestions.get(key) + 1} 張情境卡重複`);
+      } else {
+        seenImageQuestions.set(key, i);
+      }
+    }
+  });
+
+  const seenImageAnswers = new Map();
+  (pack.imageAnswers ?? []).forEach((card, i) => {
+    for (const msg of validateImageAnswer(card)) add(Severity.ERROR, 'imageAnswer', i, 'url', msg);
+    const key = imageAnswerKey(card);
+    if (key) {
+      if (seenImageAnswers.has(key)) {
+        add(Severity.WARNING, 'imageAnswer', i, null, `與第 ${seenImageAnswers.get(key) + 1} 張圖片卡網址重複`);
+      } else {
+        seenImageAnswers.set(key, i);
       }
     }
   });
@@ -1087,12 +1195,24 @@ export const MAX_QUESTIONS_PER_PACK = 400;
  */
 export function importItemsWithReport(target, sources) {
   const list = Array.isArray(sources) ? sources : [sources];
-  const seenA = new Set((target.answers ?? []).map(answerKey));
-  const seenQ = new Set((target.questions ?? []).map(questionKey));
+  if (!Array.isArray(target.answers)) target.answers = [];
+  if (!Array.isArray(target.questions)) target.questions = [];
+  if (!Array.isArray(target.imageAnswers)) target.imageAnswers = [];
+  if (!Array.isArray(target.imageQuestions)) target.imageQuestions = [];
+
+  const seenA = new Set(target.answers.map(answerKey));
+  const seenQ = new Set(target.questions.map(questionKey));
+  const seenIA = new Set(target.imageAnswers.map(imageAnswerKey));
+  const seenIQ = new Set(target.imageQuestions.map(imageQuestionKey));
+
   let addedAnswers = 0;
   let addedQuestions = 0;
+  let addedImageAnswers = 0;
+  let addedImageQuestions = 0;
   const duplicateAnswers = [];
   const duplicateQuestions = [];
+  const duplicateImageAnswers = [];
+  const duplicateImageQuestions = [];
 
   for (const src of list) {
     if (!src || typeof src !== 'object') continue;
@@ -1130,9 +1250,51 @@ export function importItemsWithReport(target, sources) {
         }
       }
     }
+    if (Array.isArray(src.imageAnswers)) {
+      for (const rawIA of src.imageAnswers) {
+        const card = typeof rawIA === 'string'
+          ? createImageAnswer(rawIA.trim())
+          : (rawIA && typeof rawIA === 'object' && typeof rawIA.url === 'string'
+              ? createImageAnswer(rawIA.url.trim(), rawIA.width, rawIA.height)
+              : null);
+        if (!card || validateImageAnswer(card).length > 0) continue;
+        const key = imageAnswerKey(card);
+        if (seenIA.has(key)) {
+          duplicateImageAnswers.push(card.url);
+        } else {
+          seenIA.add(key);
+          target.imageAnswers.push(card);
+          addedImageAnswers++;
+        }
+      }
+    }
+    if (Array.isArray(src.imageQuestions)) {
+      for (const rawIQ of src.imageQuestions) {
+        if (typeof rawIQ !== 'string') continue;
+        const trimmed = rawIQ.trim();
+        if (!trimmed || validateImageQuestion(trimmed).length > 0) continue;
+        const key = imageQuestionKey(trimmed);
+        if (seenIQ.has(key)) {
+          duplicateImageQuestions.push(trimmed);
+        } else {
+          seenIQ.add(key);
+          target.imageQuestions.push(trimmed);
+          addedImageQuestions++;
+        }
+      }
+    }
   }
 
-  return { addedAnswers, addedQuestions, duplicateAnswers, duplicateQuestions };
+  return {
+    addedAnswers,
+    addedQuestions,
+    duplicateAnswers,
+    duplicateQuestions,
+    addedImageAnswers,
+    addedImageQuestions,
+    duplicateImageAnswers,
+    duplicateImageQuestions,
+  };
 }
 
 /**
@@ -1151,9 +1313,13 @@ export function splitPack(pack, {
   const safeMaxQ = Math.max(1, Math.floor(maxQuestions));
   const answers = pack.answers ?? [];
   const questions = pack.questions ?? [];
+  const imageAnswers = pack.imageAnswers ?? [];
+  const imageQuestions = pack.imageQuestions ?? [];
   const count = Math.max(
     Math.ceil(answers.length / safeMaxA),
     Math.ceil(questions.length / safeMaxQ),
+    Math.ceil(imageAnswers.length / safeMaxA),
+    Math.ceil(imageQuestions.length / safeMaxQ),
     1,
   );
   const base = (baseLabel ?? pack.label ?? '').trim() || '卡包';
@@ -1170,10 +1336,10 @@ export function splitPack(pack, {
     chunkPack.questions = questions
       .slice(i * safeMaxQ, (i + 1) * safeMaxQ)
       .map((q) => structuredClone(q));
-    if (i === 0) {
-      chunkPack.imageAnswers = structuredClone(pack.imageAnswers ?? []);
-      chunkPack.imageQuestions = structuredClone(pack.imageQuestions ?? []);
-    }
+    chunkPack.imageAnswers = imageAnswers
+      .slice(i * safeMaxA, (i + 1) * safeMaxA)
+      .map((card) => structuredClone(card));
+    chunkPack.imageQuestions = imageQuestions.slice(i * safeMaxQ, (i + 1) * safeMaxQ);
     chunks.push({ index: i, partNumber, label, pack: chunkPack });
   }
   return chunks;
@@ -1189,7 +1355,7 @@ function escapeHtml(str) {
 }
 
 /**
- * 將卡包輸出為可獨立瀏覽與搜尋的 HTML 預覽檔案內容。
+ * 將卡包輸出為可獨立瀏覽與搜尋的 HTML 預覽檔案內容（支援文字卡與圖片卡）。
  * @param {object} pack
  * @returns {string}
  */
@@ -1198,6 +1364,14 @@ export function packToHtmlPreview(pack) {
   const escapedTitle = escapeHtml(title);
   const questions = pack.questions ?? [];
   const answers = pack.answers ?? [];
+  const imageQuestions = pack.imageQuestions ?? [];
+  const imageAnswers = pack.imageAnswers ?? [];
+
+  const statsParts = [];
+  if (questions.length || (!imageQuestions.length && !imageAnswers.length)) statsParts.push(`題目卡 ${questions.length} 張`);
+  if (answers.length || (!imageQuestions.length && !imageAnswers.length)) statsParts.push(`答案卡 ${answers.length} 張`);
+  if (imageQuestions.length) statsParts.push(`情境卡 ${imageQuestions.length} 張`);
+  if (imageAnswers.length) statsParts.push(`圖片卡 ${imageAnswers.length} 張`);
 
   const questionCards = questions.map((q, idx) => {
     const segA = escapeHtml(q.segmentA);
@@ -1220,6 +1394,58 @@ export function packToHtmlPreview(pack) {
       </div>`;
   }).join('\n');
 
+  const imgQuestionCards = imageQuestions.map((q, idx) => `      <div class="card iq-card" data-search="${escapeHtml(String(q).toLowerCase())}">
+        <span class="card-no">#${idx + 1}</span>
+        <div>${escapeHtml(q)}</div>
+      </div>`).join('\n');
+
+  const imgAnswerCards = imageAnswers.map((card, idx) => {
+    const safeUrl = escapeHtml(card?.url ?? '');
+    return `      <div class="card ia-card" data-search="${escapeHtml(String(card?.url ?? '').toLowerCase())}">
+        <span class="card-no">#${idx + 1}</span>
+        <img src="${safeUrl}" alt="圖片卡 #${idx + 1}" crossorigin="anonymous" loading="lazy">
+      </div>`;
+  }).join('\n');
+
+  const sections = [];
+  const filterPairs = [];
+  if (questions.length || (!imageQuestions.length && !imageAnswers.length)) {
+    sections.push(`  <section class="section">
+    <h2 class="section-title"><span>題目卡</span><small id="q-count">${questions.length} 張</small></h2>
+    <div class="grid" id="q-grid">
+${questionCards}
+    </div>
+  </section>`);
+    filterPairs.push("['q-grid', 'q-count']");
+  }
+  if (answers.length || (!imageQuestions.length && !imageAnswers.length)) {
+    sections.push(`  <section class="section">
+    <h2 class="section-title"><span>答案卡</span><small id="a-count">${answers.length} 張</small></h2>
+    <div class="grid" id="a-grid">
+${answerCards}
+    </div>
+  </section>`);
+    filterPairs.push("['a-grid', 'a-count']");
+  }
+  if (imageQuestions.length) {
+    sections.push(`  <section class="section">
+    <h2 class="section-title"><span>情境卡</span><small id="iq-count">${imageQuestions.length} 張</small></h2>
+    <div class="grid" id="iq-grid">
+${imgQuestionCards}
+    </div>
+  </section>`);
+    filterPairs.push("['iq-grid', 'iq-count']");
+  }
+  if (imageAnswers.length) {
+    sections.push(`  <section class="section">
+    <h2 class="section-title"><span>圖片卡</span><small id="ia-count">${imageAnswers.length} 張</small></h2>
+    <div class="grid ia-grid" id="ia-grid">
+${imgAnswerCards}
+    </div>
+  </section>`);
+    filterPairs.push("['ia-grid', 'ia-count']");
+  }
+
   return `<!DOCTYPE html>
 <html lang="zh-Hant-TW">
 <head>
@@ -1238,39 +1464,33 @@ export function packToHtmlPreview(pack) {
     .section { margin-bottom: 40px; }
     .section-title { border-bottom: 2px solid #1e7f7a; padding-bottom: 8px; margin-bottom: 16px; color: #286679; display: flex; justify-content: space-between; align-items: baseline; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .ia-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
     .card { background: #ffffff; border: 2px solid #b8d4d9; border-radius: 14px; padding: 16px 14px 14px; box-shadow: 0 3px 0 #b8d4d9; text-align: center; font-weight: 700; position: relative; overflow-wrap: anywhere; }
-    .card-no { position: absolute; top: 6px; left: 10px; font-size: 11px; opacity: 0.6; font-weight: 600; }
+    .card-no { position: absolute; top: 6px; left: 10px; font-size: 11px; opacity: 0.6; font-weight: 600; z-index: 2; }
     .blank { color: #1e7f7a; margin: 0 3px; font-weight: 900; }
-    .a-card { background: #28a89b; color: #ffffff; border-color: #fde047; border-width: 3px; box-shadow: 0 3px 0 #1e7f7a; }
-    .a-card .card-no { color: rgba(255,255,255,0.8); }
+    .a-card, .ia-card { background: #28a89b; color: #ffffff; border-color: #fde047; border-width: 3px; box-shadow: 0 3px 0 #1e7f7a; }
+    .a-card .card-no, .ia-card .card-no { color: rgba(255,255,255,0.85); text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
+    .ia-card { aspect-ratio: 1 / 1; padding: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .ia-card img { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <header>
     <h1>${escapedTitle}</h1>
-    <div class="stats">題目卡 ${questions.length} 張 ・ 答案卡 ${answers.length} 張</div>
+    <div class="stats">${statsParts.join(' ・ ')}</div>
     <div class="search-wrap">
-      <input type="search" id="q" placeholder="搜尋題目或答案…" oninput="filterCards(this.value)">
+      <input type="search" id="q" placeholder="搜尋題目、答案、情境或圖片網址…" oninput="filterCards(this.value)">
     </div>
   </header>
-  <section class="section">
-    <h2 class="section-title"><span>題目卡</span><small id="q-count">${questions.length} 張</small></h2>
-    <div class="grid" id="q-grid">
-${questionCards}
-    </div>
-  </section>
-  <section class="section">
-    <h2 class="section-title"><span>答案卡</span><small id="a-count">${answers.length} 張</small></h2>
-    <div class="grid" id="a-grid">
-${answerCards}
-    </div>
-  </section>
+${sections.join('\n')}
   <script>
     function filterCards(val) {
       var term = val.trim().toLowerCase();
-      [['q-grid', 'q-count'], ['a-grid', 'a-count']].forEach(function(pair) {
-        var cards = document.getElementById(pair[0]).children;
+      [${filterPairs.join(', ')}].forEach(function(pair) {
+        var grid = document.getElementById(pair[0]);
+        if (!grid) return;
+        var cards = grid.children;
         var shown = 0;
         for (var i = 0; i < cards.length; i++) {
           var match = !term || (cards[i].getAttribute('data-search') || '').indexOf(term) !== -1;

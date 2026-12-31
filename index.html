@@ -97,6 +97,8 @@
         <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
         <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
         <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
+        <div><dt>情境</dt><dd id="stat-image-questions">0</dd></div>
+        <div><dt>圖片</dt><dd id="stat-image-answers">0</dd></div>
         <div class="meta-origin"><dt>來源</dt><dd><button type="button" id="pack-origin" class="origin-button">未記錄</button></dd></div>
       </dl>
       <div class="pack-actions">
@@ -118,6 +120,12 @@
       </button>
       <button type="button" role="tab" id="tab-answers" aria-controls="panel-answers" aria-selected="false">
         答案 <span class="badge" id="tab-count-answers">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-image-questions" aria-controls="panel-image-questions" aria-selected="false">
+        情境卡 <span class="badge" id="tab-count-image-questions">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-image-answers" aria-controls="panel-image-answers" aria-selected="false">
+        圖片卡 <span class="badge" id="tab-count-image-answers">0</span>
       </button>
     </div>
 
@@ -206,6 +214,75 @@
         </select>
       </div>
     </section>
+
+    <section class="card panel" id="panel-image-questions" role="tabpanel" aria-labelledby="tab-image-questions" hidden>
+      <form class="add-bar" id="add-image-question-form" autocomplete="off">
+        <input name="imageQuestion" id="add-image-question-input" type="text" placeholder="輸入圖片模式情境內容後按 Enter…" aria-label="新情境卡內容">
+        <button type="submit" class="primary">新增情境卡</button>
+      </form>
+      <p class="hint" id="add-image-question-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-image-questions" placeholder="搜尋情境卡…" aria-label="搜尋情境卡">
+        <span class="filter-count" id="filter-image-questions-count"></span>
+        <button type="button" id="select-mode-image-questions">批量管理</button>
+        <button type="button" id="bulk-image-questions">批次新增</button>
+      </div>
+      <div class="batch-bar" id="batch-bar-image-questions" hidden>
+        <button type="button" id="batch-all-image-questions">全選</button>
+        <span class="batch-count" id="batch-count-image-questions">已選取 0 張</span>
+        <span class="spacer"></span>
+        <button type="button" id="batch-delete-image-questions" class="danger" disabled>刪除選取項目</button>
+      </div>
+      <ol class="item-list image-question-list" id="image-question-list"></ol>
+      <p class="empty" id="image-questions-empty">還沒有情境卡。在上方輸入文字新增，或使用「批次新增」。</p>
+      <div class="pagination-bar" id="page-bar-image-questions" hidden>
+        <button type="button" id="page-prev-image-questions">上一頁</button>
+        <span class="page-info" id="page-info-image-questions">1 / 1</span>
+        <button type="button" id="page-next-image-questions">下一頁</button>
+        <select id="page-size-image-questions" class="page-size-select" aria-label="每頁顯示情境卡數量">
+          <option value="50">每頁 50 張</option>
+          <option value="200">每頁 200 張</option>
+          <option value="0">顯示全部</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="card panel" id="panel-image-answers" role="tabpanel" aria-labelledby="tab-image-answers" hidden>
+      <form class="add-image-answer-form" id="add-image-answer-form" autocomplete="off">
+        <div class="add-bar">
+          <input name="url" id="add-image-answer-url" type="text" placeholder="輸入圖片網址（https://…）" aria-label="新圖片卡網址">
+          <input name="width" id="add-image-answer-width" type="number" min="1" placeholder="寬 (500)" class="img-dim-input" aria-label="圖片寬度（選填）">
+          <input name="height" id="add-image-answer-height" type="number" min="1" placeholder="高 (500)" class="img-dim-input" aria-label="圖片高度（選填）">
+          <button type="submit" class="primary">新增圖片卡</button>
+        </div>
+        <div class="live-preview image-add-preview" id="add-image-answer-preview" hidden></div>
+      </form>
+      <p class="hint" id="add-image-answer-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-image-answers" placeholder="搜尋圖片網址…" aria-label="搜尋圖片卡">
+        <span class="filter-count" id="filter-image-answers-count"></span>
+        <button type="button" id="select-mode-image-answers">批量管理</button>
+        <button type="button" id="bulk-image-answers">批次新增</button>
+      </div>
+      <div class="batch-bar" id="batch-bar-image-answers" hidden>
+        <button type="button" id="batch-all-image-answers">全選</button>
+        <span class="batch-count" id="batch-count-image-answers">已選取 0 張</span>
+        <span class="spacer"></span>
+        <button type="button" id="batch-delete-image-answers" class="danger" disabled>刪除選取項目</button>
+      </div>
+      <ol class="item-list image-answer-grid" id="image-answer-list"></ol>
+      <p class="empty" id="image-answers-empty">還沒有圖片卡。在上方貼上圖片網址新增，或使用「批次新增」。</p>
+      <div class="pagination-bar" id="page-bar-image-answers" hidden>
+        <button type="button" id="page-prev-image-answers">上一頁</button>
+        <span class="page-info" id="page-info-image-answers">1 / 1</span>
+        <button type="button" id="page-next-image-answers">下一頁</button>
+        <select id="page-size-image-answers" class="page-size-select" aria-label="每頁顯示圖片卡數量">
+          <option value="50">每頁 50 張</option>
+          <option value="200">每頁 200 張</option>
+          <option value="0">顯示全部</option>
+        </select>
+      </div>
+    </section>
   </main>
   </div>
 
@@ -217,6 +294,10 @@
         <div class="game-pack-picker">
           <label for="game-pack-select" id="game-title">試玩卡包：</label>
           <select id="game-pack-select"></select>
+        </div>
+        <div class="input-mode-bar game-mode-switch" id="game-mode-switch" role="group" aria-label="試玩模式" hidden>
+          <button type="button" id="game-mode-text" class="mode-pill active" aria-pressed="true">文字模式</button>
+          <button type="button" id="game-mode-image" class="mode-pill" aria-pressed="false">圖片模式</button>
         </div>
         <button type="button" id="game-history-btn">🕒 歷史紀錄 <span class="badge" id="game-history-count">0</span></button>
       </div>
@@ -247,7 +328,7 @@
   </section>
 
   <footer class="footer">
-    <p>支援遊戲「匯入／匯出」的文字卡包格式與遊戲設定檔（settings.json）中的文字卡包。圖片卡包尚未支援。</p>
+    <p>支援遊戲「匯入／匯出」的文字卡包與圖片卡包格式，以及遊戲設定檔（settings.json）中的文字卡包。</p>
     <p>所有卡包與開啟的設定檔會自動儲存在此瀏覽器的 Local Storage，不會上傳到任何伺服器。清除瀏覽器資料或更換瀏覽器、裝置後就看不到了，重要的卡包請記得匯出備份。</p>
     <p><a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a></p>
   </footer>

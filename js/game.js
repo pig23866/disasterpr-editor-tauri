@@ -111,6 +111,7 @@ export function createRoundState(pack, { prevQuestion = null, rng = Math.random 
   const blanksCount = questionBlankCount(question);
   const hand = drawRandomHand(answers, HAND_SIZE, { minRequired: blanksCount, rng });
   return {
+    mode: 'text',
     question,
     blanksCount,
     hand,
@@ -118,6 +119,122 @@ export function createRoundState(pack, { prevQuestion = null, rng = Math.random 
     isSubmitted: false,
     lastRecordId: null,
   };
+}
+
+/**
+ * 隨機抽取一張情境卡（圖片模式題目，若超過 1 題則避免連續相同）。
+ * @param {string[]} imageQuestions
+ * @param {string|null} [excludeQuestion]
+ * @param {() => number} [rng]
+ * @returns {string|null}
+ */
+export function drawRandomImageQuestion(imageQuestions, excludeQuestion = null, rng = Math.random) {
+  if (!Array.isArray(imageQuestions) || imageQuestions.length === 0) return null;
+  if (imageQuestions.length === 1 || excludeQuestion === null) {
+    return String(imageQuestions[Math.floor(rng() * imageQuestions.length)]);
+  }
+  const prev = String(excludeQuestion).trim();
+  const candidates = imageQuestions.filter((q) => String(q).trim() !== prev);
+  const pool = candidates.length > 0 ? candidates : imageQuestions;
+  return String(pool[Math.floor(rng() * pool.length)]);
+}
+
+/**
+ * 隨機抽取指定數量的圖片手牌卡（以 url 去重優先不重複抽樣）。
+ * @param {{url: string, width?: number, height?: number}[]} imageAnswers
+ * @param {number} [count]
+ * @param {{excludeUrls?: string[], minRequired?: number, rng?: () => number}} [options]
+ * @returns {{url: string, width: number, height: number}[]}
+ */
+export function drawRandomImageHand(imageAnswers, count = HAND_SIZE, {
+  excludeUrls = [],
+  minRequired = 1,
+  rng = Math.random,
+} = {}) {
+  if (!Array.isArray(imageAnswers) || imageAnswers.length === 0) return [];
+  const excludeCounts = new Map();
+  for (const u of excludeUrls) excludeCounts.set(u, (excludeCounts.get(u) ?? 0) + 1);
+
+  const pool = [];
+  for (const card of imageAnswers) {
+    const key = String(card?.url ?? '').trim();
+    const left = excludeCounts.get(key) ?? 0;
+    if (left > 0) {
+      excludeCounts.set(key, left - 1);
+    } else {
+      pool.push(structuredClone(card));
+    }
+  }
+
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const hand = shuffled.slice(0, count);
+  const needed = Math.max(0, minRequired - (hand.length + excludeUrls.length));
+  for (let i = 0; i < needed; i++) {
+    hand.push(structuredClone(imageAnswers[Math.floor(rng() * imageAnswers.length)]));
+  }
+  return hand;
+}
+
+/**
+ * 建立圖片模式新回合狀態（每題固定 1 個圖片填答格）。
+ * @param {object} pack
+ * @param {{prevQuestion?: string|null, rng?: () => number}} [options]
+ */
+export function createImageRoundState(pack, { prevQuestion = null, rng = Math.random } = {}) {
+  const imageQuestions = pack?.imageQuestions ?? [];
+  const imageAnswers = pack?.imageAnswers ?? [];
+  if (!imageQuestions.length || !imageAnswers.length) return null;
+  const question = drawRandomImageQuestion(imageQuestions, prevQuestion, rng);
+  const hand = drawRandomImageHand(imageAnswers, HAND_SIZE, { minRequired: 1, rng });
+  return {
+    mode: 'image',
+    question,
+    blanksCount: 1,
+    hand,
+    selectedAnswers: [null],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 圖片模式：更換情境卡（保留手牌並退回已放入空格的圖片卡）。
+ */
+export function refreshImageRoundQuestion(round, pack, rng = Math.random) {
+  if (!round || round.isSubmitted) return false;
+  const imageQuestions = pack?.imageQuestions ?? [];
+  if (!imageQuestions.length) return false;
+  const returned = round.selectedAnswers.filter((a) => a !== null);
+  round.hand.push(...returned);
+  round.question = drawRandomImageQuestion(imageQuestions, round.question, rng);
+  round.blanksCount = 1;
+  round.selectedAnswers = [null];
+  if (round.hand.length < 1 && (pack?.imageAnswers?.length ?? 0) > 0) {
+    round.hand.push(...drawRandomImageHand(pack.imageAnswers, 1, { rng }));
+  }
+  return true;
+}
+
+/**
+ * 圖片模式：重抽手牌（保留目前已放入空格的圖片卡）。
+ */
+export function redrawImageRoundHand(round, pack, rng = Math.random) {
+  if (!round || round.isSubmitted) return false;
+  const imageAnswers = pack?.imageAnswers ?? [];
+  if (!imageAnswers.length) return false;
+  const placed = round.selectedAnswers.filter((a) => a !== null);
+  const drawCount = Math.max(1, HAND_SIZE - placed.length);
+  round.hand = drawRandomImageHand(imageAnswers, drawCount, {
+    excludeUrls: placed.map((a) => String(a?.url ?? '').trim()),
+    minRequired: 1,
+    rng,
+  });
+  return true;
 }
 
 /**
@@ -208,8 +325,9 @@ export function submitRound(round, now = Date.now()) {
   round.lastRecordId = id;
   return {
     id,
+    mode: round.mode === 'image' ? 'image' : 'text',
     question: structuredClone(round.question),
-    answers: round.selectedAnswers.filter((a) => a !== null),
+    answers: round.selectedAnswers.filter((a) => a !== null).map((a) => structuredClone(a)),
     timestamp: now,
   };
 }
@@ -255,9 +373,11 @@ export function loadPlaySession(sessionStore, entryId) {
     if (!data || !data.question || !Array.isArray(data.hand) || !Array.isArray(data.selectedAnswers)) {
       return null;
     }
+    const mode = data.mode === 'image' ? 'image' : 'text';
     return {
+      mode,
       question: data.question,
-      blanksCount: questionBlankCount(data.question),
+      blanksCount: mode === 'image' ? 1 : questionBlankCount(data.question),
       hand: data.hand,
       selectedAnswers: data.selectedAnswers,
       isSubmitted: Boolean(data.isSubmitted),
@@ -479,4 +599,165 @@ export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {
   }
 
   return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+/**
+ * 載入遠端圖片（crossOrigin=anonymous），供 Canvas 2D 繪製匯出。
+ * @param {string} url
+ * @returns {Promise<HTMLImageElement>}
+ */
+function loadImageForCanvas(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('圖片載入失敗或目標伺服器不允許跨域匯出（CORS）'));
+    img.src = url;
+  });
+}
+
+/**
+ * 將圖片模式的一筆歷史紀錄（情境卡文字 + 圖片答案卡）繪製成 JPEG Data URL。
+ * @param {{question: string, answers: {url: string, width?: number, height?: number}[], timestamp?: number}} record
+ * @param {{packLabel?: string}} [options]
+ * @returns {Promise<string>}
+ */
+export async function renderImageRecordToDataUrl(record, { packLabel = '填空派對' } = {}) {
+  if (typeof document === 'undefined') {
+    throw new Error('圖片匯出需要在瀏覽器環境中執行');
+  }
+  const answerCard = record?.answers?.[0];
+  const imgUrl = String(answerCard?.url ?? '');
+  if (!imgUrl) throw new Error('此紀錄沒有圖片內容');
+
+  const img = await loadImageForCanvas(imgUrl);
+
+  const width = 800;
+  const padX = 48;
+  const innerWidth = width - padX * 2;
+  const fontSize = 26;
+  const lineHeight = 40;
+  const fontFamily = '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
+
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+  mctx.font = `700 ${fontSize}px ${fontFamily}`;
+
+  const qText = String(record?.question ?? '');
+  const lines = [''];
+  for (const ch of [...qText]) {
+    if (ch === '\r') continue;
+    if (ch === '\n') {
+      lines.push('');
+      continue;
+    }
+    const candidate = lines[lines.length - 1] + ch;
+    if (mctx.measureText(candidate).width > innerWidth && lines[lines.length - 1].length > 0) {
+      lines.push(ch);
+    } else {
+      lines[lines.length - 1] = candidate;
+    }
+  }
+
+  // 計算圖片縮放尺寸（等比置中，上限 640x480）
+  const maxImgW = innerWidth - 24;
+  const maxImgH = 480;
+  const natW = img.naturalWidth || answerCard?.width || 500;
+  const natH = img.naturalHeight || answerCard?.height || 500;
+  const scale = Math.min(maxImgW / natW, maxImgH / natH, 1.5);
+  const drawW = Math.max(1, Math.round(natW * scale));
+  const drawH = Math.max(1, Math.round(natH * scale));
+
+  const headerH = 74;
+  const textTop = headerH + 28;
+  const textH = Math.max(1, lines.length) * lineHeight;
+  const imgBoxTop = textTop + textH + 20;
+  const imgBoxH = drawH + 24;
+  const footerH = 48;
+  const height = imgBoxTop + imgBoxH + footerH + 16;
+  const dpr = 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  // 背景與卡片外框
+  ctx.fillStyle = '#deeceb';
+  ctx.fillRect(0, 0, width, height);
+
+  const cardX = 20;
+  const cardY = 20;
+  const cardW = width - 40;
+  const cardH = height - 40;
+
+  drawRoundedRect(ctx, cardX, cardY + 4, cardW, cardH, 24);
+  ctx.fillStyle = '#b8d4d9';
+  ctx.fill();
+
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#28a89b';
+  ctx.stroke();
+
+  // 頂部色條與標題
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
+  ctx.clip();
+  ctx.fillStyle = '#28a89b';
+  ctx.fillRect(cardX, cardY, cardW, 54);
+  ctx.font = `800 18px ${fontFamily}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`填空派對｜圖片模式｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.restore();
+
+  // 情境文字
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
+  ctx.fillStyle = '#0d3642';
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'center';
+  lines.forEach((line, i) => {
+    ctx.fillText(line, width / 2, textTop + i * lineHeight + fontSize);
+  });
+  ctx.textAlign = 'left';
+
+  // 圖片答案框
+  const frameX = (width - drawW - 16) / 2;
+  const frameY = imgBoxTop;
+  const frameW = drawW + 16;
+  const frameH = drawH + 16;
+  drawRoundedRect(ctx, frameX, frameY, frameW, frameH, 16);
+  ctx.fillStyle = '#28a89b';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#fde047';
+  ctx.stroke();
+
+  ctx.save();
+  drawRoundedRect(ctx, frameX + 8, frameY + 8, drawW, drawH, 10);
+  ctx.clip();
+  ctx.drawImage(img, frameX + 8, frameY + 8, drawW, drawH);
+  ctx.restore();
+
+  // 底部時間戳記
+  const timeStr = record.timestamp
+    ? new Date(record.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+  if (timeStr) {
+    ctx.font = `600 14px ${fontFamily}`;
+    ctx.fillStyle = '#4f7c86';
+    ctx.textAlign = 'right';
+    ctx.fillText(timeStr, width - padX, height - 34);
+    ctx.textAlign = 'left';
+  }
+
+  try {
+    return canvas.toDataURL('image/jpeg', 0.92);
+  } catch {
+    throw new Error('目標圖片伺服器禁止跨域讀取像素（CORS），無法匯出成單張圖片；可改為右鍵儲存圖片或截圖。');
+  }
 }
