@@ -9,16 +9,16 @@
 
 ## 下載（Windows x64）
 
-目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.11`，由 GitHub Actions `windows-latest` MSVC 編譯）：
+目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.12`，由 GitHub Actions `windows-latest` MSVC 編譯）：
 
-- **`_0.1.11_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.11_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
+- **`_0.1.12_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.12_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
 - **`disasterpr-editor-tauri.exe`**（約 4.75 MB）：單檔免安裝版（MSVC 靜態連結 `WebView2LoaderStatic.lib`）
 
 > **環境與限制**
 > - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**。
 > - 本儲存庫透過 GitHub Actions [`.github/workflows/build.yml`](.github/workflows/build.yml) 以 **`windows-latest` 原生 MSVC** 編譯（由 `webview2-com-sys` 預設靜態連結 `WebView2LoaderStatic.lib`，無需另外附帶或釋放 `WebView2Loader.dll`）。
 > - 未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
-> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.11` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
+> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.12` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
 
 ## 與原版（Electron）的差異
 
@@ -54,7 +54,7 @@
   - `allowed_files` 記憶體白名單（僅允許讀取搜尋到或使用者透過對話框選取的檔案）
   - `consent.json` 與 `workshop-dirs.json` 存於 Tauri `app_data_dir`
   - 覆寫 `settings.json` 前檢查 `mtime` 差異並確認、備份原檔至 `app_data_dir/backups/`（保留最新 20 份）、寫入 `.tmp` 後原子取代
-- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.11`）。
+- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.12`）。
 
 ## 自行建置
 

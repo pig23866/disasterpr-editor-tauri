@@ -7,6 +7,7 @@
   "description": "災難公關卡包編輯器",
   "main": "desktop/main.js",
   "scripts": {
+    "tauri": "npx -y @tauri-apps/cli@2",
     "test": "node --test tests/*.test.js",
     "start": "python3 -m http.server 8000",
     "desktop": "electron .",

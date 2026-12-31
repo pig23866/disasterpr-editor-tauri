@@ -47,7 +47,7 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows x64（Tauri 2 `v0.1.11`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
+| Windows x64（Tauri 2 `v0.1.12`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
 | 網頁版（GitHub Pages，`dist-web/`） | ✅ 已部署並驗證可開啟 |
 | macOS／Linux（桌面版） | ⛔ 目前僅提供 Windows 桌面版（未提供其他平台建置） |
 
@@ -122,7 +122,7 @@
 - 寫回來源檔案前會跳出確認對話框並偵測 `mtime` 變化；覆寫前自動備份至 `app_data_dir/backups/`（保留最新 20 份），並透過暫存檔（`.tmp`）原子取代。
 - **Steam 工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。支援 **`全部 / 經典 / 簡報 / 動圖`** 分類篩選與 `mode: 0`（經典）、`mode: 1`（簡報）、`mode: 2` / `"gif"`（動圖）自動辨識與 `publicUrl` 對應，可一鍵複製到「我的卡包」（混合包自動拆分）。
 - **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
-- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.11`）。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.12`）。
 
 ### 卡包來源
 

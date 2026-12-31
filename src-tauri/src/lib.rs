@@ -647,6 +647,110 @@ async fn desktop_check_update(app: AppHandle) -> UpdateCheckResult {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageStatsResult {
+    keys: Vec<String>,
+    total_bytes: u64,
+    dir: String,
+}
+
+fn storage_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("storage"))
+}
+
+fn storage_key_to_filename(key: &str) -> Result<String, String> {
+    if key.is_empty() || key.len() > 200 {
+        return Err("儲存鍵名稱長度不合法".into());
+    }
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-')) {
+        return Err("儲存鍵名稱包含不允許的字元".into());
+    }
+    if key.contains("..") {
+        return Err("儲存鍵名稱不允許包含 ..".into());
+    }
+    Ok(format!("{}.json", key.replace(':', "__")))
+}
+
+fn storage_filename_to_key(file_name: &str) -> Option<String> {
+    let stem = file_name.strip_suffix(".json")?;
+    Some(stem.replace("__", ":"))
+}
+
+fn storage_file_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
+    Ok(storage_dir(app)?.join(storage_key_to_filename(key)?))
+}
+
+#[tauri::command]
+fn storage_get(app: AppHandle, key: String) -> Result<Option<String>, String> {
+    let path = storage_file_path(&app, &key)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("無法讀取資料檔：{e}"))?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+fn storage_set(app: AppHandle, key: String, value: String) -> Result<bool, String> {
+    let path = storage_file_path(&app, &key)?;
+    let dir = path.parent().ok_or_else(|| "無效的儲存路徑".to_string())?;
+    fs::create_dir_all(dir).map_err(|e| format!("無法建立資料目錄：{e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, value.as_bytes()).map_err(|e| format!("無法寫入暫存資料檔：{e}"))?;
+    if fs::rename(&tmp, &path).is_err() {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("無法取代資料檔：{e}")
+        })?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+fn storage_remove(app: AppHandle, key: String) -> Result<bool, String> {
+    let path = storage_file_path(&app, &key)?;
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("無法刪除資料檔：{e}"))?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+fn storage_list_and_stats(app: AppHandle) -> Result<StorageStatsResult, String> {
+    let dir = storage_dir(&app)?;
+    let mut keys = Vec::new();
+    let mut total_bytes: u64 = 0;
+    if dir.is_dir() {
+        let entries = fs::read_dir(&dir).map_err(|e| format!("無法讀取資料目錄：{e}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(key) = storage_filename_to_key(name) else {
+                continue;
+            };
+            if let Ok(meta) = entry.metadata() {
+                total_bytes = total_bytes.saturating_add(meta.len());
+            }
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    Ok(StorageStatsResult {
+        keys,
+        total_bytes,
+        dir: dir.to_string_lossy().into_owned(),
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -666,6 +770,10 @@ pub fn run() {
             desktop_reveal,
             desktop_revoke,
             desktop_check_update,
+            storage_get,
+            storage_set,
+            storage_remove,
+            storage_list_and_stats,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

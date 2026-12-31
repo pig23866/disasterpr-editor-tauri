@@ -122,7 +122,14 @@ import {
   combinePlayablePacks,
   gameSelectionKey,
   computeWhiteboardFontSize,
+  PLAY_HISTORY_PREFIX,
 } from './game.js';
+import {
+  PREFERENCE_KEYS,
+  initPersistentStorage,
+  createSystemBackup,
+  parseSystemBackup,
+} from './storage.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
@@ -193,11 +200,11 @@ function ensureActiveEntry() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 儲存（Browser Local Storage）                                       */
+/* 儲存（Tauri 本機檔案 / 網頁版 IndexedDB，自動退回 Local Storage）    */
 /* ------------------------------------------------------------------ */
 
-/** Local Storage 包裝：在無法使用（隱私模式、被封鎖）時不會讓頁面壞掉 */
-const storage = {
+/** 啟動時由 initPersistentStorage() 替換為無限容量 Adapter */
+let storage = {
   available: (() => {
     try {
       const k = '__disasterpr-editor-test__';
@@ -208,6 +215,7 @@ const storage = {
       return false;
     }
   })(),
+  backend: 'localstorage',
   getItem(key) {
     try { return localStorage.getItem(key); } catch { return null; }
   },
@@ -219,6 +227,21 @@ const storage = {
   },
   trySet(key, value) {
     try { localStorage.setItem(key, value); } catch { /* 忽略 */ }
+  },
+  keys() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k) out.push(k);
+      }
+    } catch { /* 忽略 */ }
+    return out;
+  },
+  flush() { return Promise.resolve(); },
+  async getUsageInfo() {
+    const { usage, limit } = measureStorageUsage(localStorage);
+    return { backend: 'localstorage', usage, limit, unlimited: false, dir: null };
   },
 };
 
@@ -254,7 +277,17 @@ function saveNow() {
   }
 }
 
-function updateStorageMeter() {
+function formatBytesMB(bytes) {
+  return `${((Number(bytes) || 0) / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function storageBackendLabel(backend) {
+  if (backend === 'tauri') return '本機檔案';
+  if (backend === 'indexeddb') return 'IndexedDB';
+  return 'Local Storage';
+}
+
+async function updateStorageMeter() {
   const meter = $('storage-meter');
   if (!meter) return;
   if (!storage.available) {
@@ -262,12 +295,43 @@ function updateStorageMeter() {
     return;
   }
   meter.hidden = false;
-  const { usage, limit, ratio } = measureStorageUsage(localStorage);
-  const pct = Math.min(100, Math.round(ratio * 100));
-  const usedMb = (usage / 1024 / 1024).toFixed(2);
-  const limitMb = (limit / 1024 / 1024).toFixed(0);
-  $('storage-text').textContent = `${usedMb} / ${limitMb} MB`;
+  const info = await storage.getUsageInfo();
   const fill = $('storage-fill');
+  if (info.backend === 'tauri') {
+    $('storage-text').textContent = `本機檔案：${formatBytesMB(info.usage)}（無上限）`;
+    meter.title = info.dir ? `資料儲存於本機資料夾：${info.dir}` : '資料儲存於本機檔案（無 5 MB 上限）';
+    fill.style.width = info.usage > 0 ? '8%' : '0%';
+    fill.classList.remove('danger', 'warn');
+    $('storage-progressbar').setAttribute('aria-valuenow', '0');
+    return;
+  }
+  if (info.backend === 'indexeddb') {
+    const usedText = formatBytesMB(info.usage);
+    if (info.limit && info.limit > 0) {
+      const limitText = info.limit >= 1024 * 1024 * 1024
+        ? `${(info.limit / 1024 / 1024 / 1024).toFixed(1)} GB`
+        : `${Math.round(info.limit / 1024 / 1024)} MB`;
+      const ratio = info.usage / info.limit;
+      const pct = Math.min(100, Math.round(ratio * 100));
+      $('storage-text').textContent = `${usedText} / ${limitText}`;
+      fill.style.width = `${Math.max(info.usage > 0 ? 2 : 0, Math.min(100, ratio * 100))}%`;
+      fill.classList.toggle('danger', ratio > 0.9);
+      fill.classList.toggle('warn', ratio > 0.7 && ratio <= 0.9);
+      $('storage-progressbar').setAttribute('aria-valuenow', String(pct));
+    } else {
+      $('storage-text').textContent = `IndexedDB：${usedText}`;
+      fill.style.width = info.usage > 0 ? '8%' : '0%';
+      fill.classList.remove('danger', 'warn');
+      $('storage-progressbar').setAttribute('aria-valuenow', '0');
+    }
+    meter.title = '資料儲存於瀏覽器 IndexedDB（無 5 MB 上限）';
+    return;
+  }
+  const limit = info.limit || 5 * 1024 * 1024;
+  const ratio = info.usage / limit;
+  const pct = Math.min(100, Math.round(ratio * 100));
+  $('storage-text').textContent = `${formatBytesMB(info.usage)} / ${(limit / 1024 / 1024).toFixed(0)} MB`;
+  meter.title = '瀏覽器 Local Storage 儲存空間使用量（上限約 5 MB）';
   fill.style.width = `${Math.min(100, ratio * 100)}%`;
   fill.classList.toggle('danger', ratio > 0.9);
   fill.classList.toggle('warn', ratio > 0.7 && ratio <= 0.9);
@@ -277,11 +341,15 @@ function updateStorageMeter() {
 function setSaveStatus(status) {
   const node = $('save-status');
   node.dataset.status = status;
+  const timeStr = lastSavedAt?.toLocaleTimeString('zh-TW', { timeStyle: 'short' }) ?? '';
+  const where = storage.backend === 'tauri'
+    ? '本機檔案'
+    : (storage.backend === 'indexeddb' ? '瀏覽器資料庫' : '此瀏覽器');
   node.textContent = {
     pending: '儲存中…',
-    saved: `已儲存於此瀏覽器（${lastSavedAt?.toLocaleTimeString('zh-TW', { timeStyle: 'short' }) ?? ''}）`,
+    saved: `已儲存於${where}（${timeStr}）`,
     error: `⚠ ${saveError}。請先匯出備份！`,
-    unavailable: '⚠ 此瀏覽器無法使用 Local Storage（可能是隱私模式），關閉頁面後內容會遺失。',
+    unavailable: '⚠ 此環境無法使用持久儲存（可能是隱私模式），關閉頁面後內容會遺失。',
   }[status];
 }
 
@@ -4864,11 +4932,168 @@ function bindGameMode() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 系統資料備份與還原                                                  */
+/* ------------------------------------------------------------------ */
+
+function collectPlayHistoryMap() {
+  const map = {};
+  const keys = typeof storage.keys === 'function' ? storage.keys() : [];
+  for (const k of keys) {
+    if (!k.startsWith(PLAY_HISTORY_PREFIX)) continue;
+    try {
+      const raw = storage.getItem(k);
+      if (!raw) continue;
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) map[k] = arr;
+    } catch { /* 略過損毀紀錄 */ }
+  }
+  return map;
+}
+
+function collectPreferencesMap() {
+  const map = {};
+  for (const k of PREFERENCE_KEYS) {
+    const val = storage.getItem(k);
+    if (typeof val === 'string') map[k] = val;
+  }
+  return map;
+}
+
+function buildBackupPayload() {
+  const appVersion = desktop?.info ? '' : '';
+  return createSystemBackup({
+    library: state.library,
+    playHistory: collectPlayHistoryMap(),
+    preferences: collectPreferencesMap(),
+    appVersion: document.body.dataset.version || appVersion,
+  });
+}
+
+async function openBackupDialog() {
+  showError($('backup-error'), null);
+  const historyMap = collectPlayHistoryMap();
+  const historyCount = Object.values(historyMap).reduce((sum, list) => sum + list.length, 0);
+  const info = await storage.getUsageInfo();
+  $('backup-summary').textContent =
+    `目前共有 ${state.library.entries.length} 個卡包、${historyCount} 筆試玩歷史紀錄｜儲存引擎：${storageBackendLabel(info.backend)}（已用 ${formatBytesMB(info.usage)}）`;
+  $('dlg-backup').showModal();
+}
+
+function downloadBackupFile() {
+  try {
+    const payload = buildBackupPayload();
+    const json = JSON.stringify(payload, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: `disasterpr-backup-${stamp}.json` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已下載完整備份（${state.library.entries.length} 個卡包）`);
+  } catch (err) {
+    showError($('backup-error'), `建立備份失敗：${err.message}`);
+  }
+}
+
+async function copyBackupJson() {
+  try {
+    const json = JSON.stringify(buildBackupPayload());
+    await navigator.clipboard.writeText(json);
+    toast('已複製完整備份 JSON 到剪貼簿');
+  } catch (err) {
+    showError($('backup-error'), `複製失敗：${err.message}`);
+  }
+}
+
+async function restoreBackupFile(file) {
+  if (!file) return;
+  showError($('backup-error'), null);
+  let parsed;
+  try {
+    const text = await file.text();
+    parsed = parseSystemBackup(text);
+  } catch (err) {
+    showError($('backup-error'), err instanceof CardPackError ? err.message : `讀取備份失敗：${err.message}`);
+    return;
+  }
+
+  const mode = document.querySelector('input[name="backup-restore-mode"]:checked')?.value === 'replace'
+    ? 'replace'
+    : 'merge';
+
+  if (mode === 'replace') {
+    if (!confirm(`確定要以備份檔覆蓋目前所有資料嗎？\n\n備份內含 ${parsed.library.entries.length} 個卡包。目前未備份的卡包與試玩紀錄將被取代。`)) {
+      return;
+    }
+    state.library = parsed.library;
+    ensureActiveEntry();
+    // 清除原有試玩歷史再寫入備份歷史
+    const oldKeys = typeof storage.keys === 'function' ? storage.keys() : [];
+    for (const k of oldKeys) {
+      if (k.startsWith(PLAY_HISTORY_PREFIX)) storage.removeItem(k);
+    }
+    for (const [k, list] of Object.entries(parsed.playHistory)) {
+      storage.setItem(k, JSON.stringify(list));
+    }
+    for (const [k, val] of Object.entries(parsed.preferences)) {
+      storage.trySet(k, val);
+    }
+    resetHistory();
+    resetFilters();
+    renderAll();
+    saveNow();
+    await storage.flush?.();
+    $('dlg-backup').close();
+    notice([
+      `已覆蓋還原備份：共 ${state.library.entries.length} 個卡包、${Object.values(parsed.playHistory).reduce((s, a) => s + a.length, 0)} 筆試玩紀錄。`,
+      ...(parsed.skipped ? [`有 ${parsed.skipped} 個損毀的卡包項目已略過。`] : []),
+    ]);
+    return;
+  }
+
+  // 合併還原：保留現有卡包，將備份中的卡包以新 ID 加入
+  change('從系統備份合併還原');
+  dropPristinePlaceholder();
+  let addedPacks = 0;
+  for (const entry of parsed.library.entries) {
+    addPack(state.library, entry.pack, {
+      importedStyle: entry.importedStyle,
+      origin: entry.origin,
+    });
+    addedPacks++;
+  }
+  let mergedHistoryCount = 0;
+  for (const [k, list] of Object.entries(parsed.playHistory)) {
+    const existingRaw = storage.getItem(k);
+    let existing = [];
+    try { existing = existingRaw ? JSON.parse(existingRaw) : []; } catch { existing = []; }
+    if (!Array.isArray(existing)) existing = [];
+    const seenIds = new Set(existing.map((r) => r?.id).filter(Boolean));
+    const added = list.filter((r) => !r?.id || !seenIds.has(r.id));
+    if (added.length) {
+      storage.setItem(k, JSON.stringify([...existing, ...added].slice(0, 200)));
+      mergedHistoryCount += added.length;
+    }
+  }
+  resetFilters();
+  renderAll();
+  saveNow();
+  await storage.flush?.();
+  $('dlg-backup').close();
+  notice([
+    `已合併還原備份：新增 ${addedPacks} 個卡包、${mergedHistoryCount} 筆試玩紀錄。`,
+    ...(parsed.skipped ? [`有 ${parsed.skipped} 個損毀的卡包項目已略過。`] : []),
+  ]);
+}
+
+/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
-function init() {
-  const hadExistingLibrary = Boolean(storage.getItem(DEFAULT_LIBRARY_KEY) || storage.getItem(STORAGE_LEGACY_DRAFT));
+async function init() {
+  storage = await initPersistentStorage();
   const messages = loadFromStorage();
   state.settings = loadSettingsState();
   if (messages.length) notice(messages);
@@ -5059,6 +5284,15 @@ function init() {
   // 關閉頁面前立即寫入尚未儲存的修改
   window.addEventListener('pagehide', () => {
     if ($('save-status').dataset.status === 'pending') saveNow();
+    storage.flush?.();
+  });
+
+  $('btn-backup').addEventListener('click', openBackupDialog);
+  $('backup-download').addEventListener('click', downloadBackupFile);
+  $('backup-copy').addEventListener('click', copyBackupJson);
+  $('backup-file').addEventListener('change', (e) => {
+    restoreBackupFile(e.target.files[0]);
+    e.target.value = '';
   });
 
   resetHistory();

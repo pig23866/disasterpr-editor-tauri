@@ -8,10 +8,21 @@
  * 網頁版與 Electron 版完全不受影響。
  */
 (() => {
-  if (window.desktop) return;
-  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
   const invoke = window.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') return;
+
+  // 所有 Tauri 平台（Windows / macOS / Linux / Android / iOS）皆啟用無 5MB 上限的本機檔案儲存
+  if (!window.tauriStorage) {
+    window.tauriStorage = {
+      get: (key) => invoke('storage_get', { key }),
+      set: (key, value) => invoke('storage_set', { key, value }),
+      remove: (key) => invoke('storage_remove', { key }),
+      stats: () => invoke('storage_list_and_stats'),
+    };
+  }
+
+  if (window.desktop) return;
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
 
   window.desktop = {
     info: () => invoke('desktop_info'),

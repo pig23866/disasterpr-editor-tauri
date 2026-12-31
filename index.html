@@ -27,6 +27,7 @@
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
+      <button type="button" id="btn-backup" title="匯出或還原完整系統資料備份（所有卡包、試玩紀錄與設定）">備份資料</button>
       <button type="button" id="btn-update" hidden>檢查更新</button>
     </nav>
   </header>
@@ -375,8 +376,8 @@
   </section>
 
   <footer class="footer">
-    <p>支援遊戲「匯入／匯出」的文字卡包與圖片卡包格式，以及遊戲設定檔（settings.json）中的文字卡包。</p>
-    <p>所有卡包與開啟的設定檔會自動儲存在此瀏覽器的 Local Storage，不會上傳到任何伺服器。清除瀏覽器資料或更換瀏覽器、裝置後就看不到了，重要的卡包請記得匯出備份。</p>
+    <p>支援遊戲「匯入／匯出」的經典、簡報與動圖卡包格式，以及遊戲設定檔（settings.json）中的經典文字卡包。</p>
+    <p>所有卡包、試玩紀錄與設定自動儲存在本機（App 版存為本機檔案，網頁版存於瀏覽器 IndexedDB，無 5 MB 上限），不會上傳到任何伺服器。建議定期使用右上角「備份資料」匯出完整備份。</p>
     <p><a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a></p>
   </footer>
 
@@ -830,6 +831,33 @@
         <button type="button" id="play-history-clear" class="danger">清空此卡包紀錄</button>
         <span class="spacer"></span>
         <button value="close" class="primary">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 系統資料備份與還原 -->
+  <dialog id="dlg-backup" aria-labelledby="dlg-backup-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-backup-title">系統資料備份與還原</h2>
+      <p class="hint" id="backup-summary"></p>
+      <p class="hint">備份檔（<code>.json</code>）包含<strong>所有卡包</strong>（含經典／簡報／動圖）、<strong>全部試玩歷史紀錄</strong>與<strong>介面偏好設定</strong>，可跨裝置（網頁版／Windows／macOS／Linux／Android／iOS）還原。</p>
+      <div class="dialog-actions" style="justify-content: flex-start; flex-wrap: wrap;">
+        <button type="button" id="backup-download" class="primary">下載備份檔 (.json)</button>
+        <button type="button" id="backup-copy">複製備份 JSON</button>
+      </div>
+      <hr style="width: 100%; border: 0; border-top: 1px solid var(--border); margin: 4px 0;">
+      <fieldset class="style-choice">
+        <legend>還原方式</legend>
+        <label><input type="radio" name="backup-restore-mode" value="merge" checked> 合併還原（保留現有資料，併入備份中的卡包與紀錄）</label>
+        <label><input type="radio" name="backup-restore-mode" value="replace"> 覆蓋還原（以備份檔完全取代現有卡包與紀錄）</label>
+      </fieldset>
+      <div class="dialog-actions" style="justify-content: flex-start;">
+        <label class="button">選擇備份檔並還原…<input type="file" id="backup-file" accept=".json,application/json" hidden></label>
+      </div>
+      <p class="field-error" id="backup-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
       </div>
     </form>
   </dialog>
