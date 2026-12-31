@@ -8,10 +8,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
+#[allow(unused_imports)]
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+#[allow(unused_imports)]
 use tauri_plugin_opener::OpenerExt;
 
+#[allow(unused_imports)]
 use gamepaths::{default_dialog_dir, describe_patterns, file_mtime_ms, find_settings_files, FoundSettingsFile, LocationPattern};
+#[allow(unused_imports)]
 use settingsfile::{write_settings_file, SavedFileResult, DEFAULT_KEEP_BACKUPS};
 use workshop::{find_workshop_dirs, read_workshop_dir, read_workshop_dirs, WorkshopDirInfo, WorkshopResult};
 
@@ -153,30 +157,39 @@ fn save_chosen_workshop_dirs(app: &AppHandle, dirs: &[PathBuf]) -> Result<(), St
     fs::write(p, body).map_err(|e| e.to_string())
 }
 
+#[allow(dead_code)]
 fn ensure_consent(app: &AppHandle) -> bool {
-    if load_consent(app) {
-        return true;
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        false
     }
-    let locs: Vec<String> = describe_patterns()
-        .into_iter()
-        .map(|x| format!("・{}：{}", x.label, x.path))
-        .collect();
-    let msg = format!(
-        "要允許編輯器搜尋並讀取《災難公關》的設定檔與 Steam 工作坊卡包嗎？\n\n\
-        搜尋與讀取不會修改或上傳任何檔案；工作坊卡包只會讀取。只有在你按下「儲存」並再次確認後，才會寫回設定檔。\n\n{}",
-        locs.join("\n")
-    );
-    let ok = app
-        .dialog()
-        .message(msg)
-        .title("讀取遊戲設定檔")
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancelCustom("允許".into(), "不允許".into()))
-        .blocking_show();
-    if ok {
-        let _ = save_consent(app, true);
+    #[cfg(desktop)]
+    {
+        if load_consent(app) {
+            return true;
+        }
+        let locs: Vec<String> = describe_patterns()
+            .into_iter()
+            .map(|x| format!("・{}：{}", x.label, x.path))
+            .collect();
+        let msg = format!(
+            "要允許編輯器搜尋並讀取《災難公關》的設定檔與 Steam 工作坊卡包嗎？\n\n\
+            搜尋與讀取不會修改或上傳任何檔案；工作坊卡包只會讀取。只有在你按下「儲存」並再次確認後，才會寫回設定檔。\n\n{}",
+            locs.join("\n")
+        );
+        let ok = app
+            .dialog()
+            .message(msg)
+            .title("讀取遊戲設定檔")
+            .kind(MessageDialogKind::Info)
+            .buttons(MessageDialogButtons::OkCancelCustom("允許".into(), "不允許".into()))
+            .blocking_show();
+        if ok {
+            let _ = save_consent(app, true);
+        }
+        ok
     }
-    ok
 }
 
 fn read_settings_file_inner(file: &Path) -> Result<ReadSettingsResult, String> {
@@ -235,6 +248,10 @@ fn current_platform() -> &'static str {
         "win32"
     } else if cfg!(target_os = "macos") {
         "darwin"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "ios") {
+        "ios"
     } else {
         "linux"
     }
@@ -293,35 +310,44 @@ fn desktop_read(state: State<'_, AppState>, file: String) -> Result<ReadSettings
     read_settings_file_inner(&path)
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_choose(
     app: AppHandle,
     state: State<'_, AppState>,
     default_path: Option<String>,
 ) -> Result<Option<ReadSettingsResult>, String> {
-    let start_dir = default_path
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
-        .unwrap_or_else(default_dialog_dir);
-
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("選擇遊戲設定檔")
-        .set_directory(start_dir)
-        .add_filter("遊戲設定檔", &["json"])
-        .blocking_pick_file();
-
-    let Some(file_path) = picked.and_then(|p| p.into_path().ok()) else {
-        return Ok(None);
-    };
-    if let Ok(mut allowed) = state.allowed_files.lock() {
-        allowed.insert(file_path.clone());
+    #[cfg(not(desktop))]
+    {
+        Ok(None)
     }
-    read_settings_file_inner(&file_path).map(Some)
+    #[cfg(desktop)]
+    {
+        let start_dir = default_path
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .and_then(|p| if p.is_dir() { Some(p) } else { p.parent().map(Path::to_path_buf) })
+            .unwrap_or_else(default_dialog_dir);
+
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("選擇遊戲設定檔")
+            .set_directory(start_dir)
+            .add_filter("遊戲設定檔", &["json"])
+            .blocking_pick_file();
+
+        let Some(file_path) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        if let Ok(mut allowed) = state.allowed_files.lock() {
+            allowed.insert(file_path.clone());
+        }
+        read_settings_file_inner(&file_path).map(Some)
+    }
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_save(
     app: AppHandle,
@@ -330,55 +356,63 @@ fn desktop_save(
     text: String,
     expected_mtime_ms: Option<f64>,
 ) -> Result<SavedFileResult, String> {
-    let path = PathBuf::from(&file);
-    if !path.is_absolute() || !file.to_lowercase().ends_with(".json") {
-        return Err("設定檔路徑不正確".into());
+    #[cfg(not(desktop))]
+    {
+        Err("行動版不支援本機檔案系統操作".into())
     }
+    #[cfg(desktop)]
+    {
+        let path = PathBuf::from(&file);
+        if !path.is_absolute() || !file.to_lowercase().ends_with(".json") {
+            return Err("設定檔路徑不正確".into());
+        }
 
-    let cur_mtime = file_mtime_ms(&path);
-    let changed = match (cur_mtime, expected_mtime_ms) {
-        (Some(cur), Some(exp)) => (cur - exp).abs() > 1.0,
-        _ => false,
-    };
+        let cur_mtime = file_mtime_ms(&path);
+        let changed = match (cur_mtime, expected_mtime_ms) {
+            (Some(cur), Some(exp)) => (cur - exp).abs() > 1.0,
+            _ => false,
+        };
 
-    let bdir = backup_dir(&app)?;
-    let mut detail = format!("{file}\n\n");
-    if cur_mtime.is_none() {
-        detail.push_str("這個位置目前沒有檔案，將會建立新的設定檔。\n\n");
-    }
-    if changed {
-        detail.push_str("⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。\n\n");
-    }
-    detail.push_str("請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。");
-    if cur_mtime.is_some() {
-        detail.push_str(&format!("\n原本的檔案會先備份到：{}", bdir.display()));
-    }
+        let bdir = backup_dir(&app)?;
+        let mut detail = format!("{file}\n\n");
+        if cur_mtime.is_none() {
+            detail.push_str("這個位置目前沒有檔案，將會建立新的設定檔。\n\n");
+        }
+        if changed {
+            detail.push_str("⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。\n\n");
+        }
+        detail.push_str("請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。");
+        if cur_mtime.is_some() {
+            detail.push_str(&format!("\n原本的檔案會先備份到：{}", bdir.display()));
+        }
 
-    let confirmed = app
-        .dialog()
-        .message(detail)
-        .title("儲存設定檔")
-        .kind(if changed { MessageDialogKind::Warning } else { MessageDialogKind::Info })
-        .buttons(MessageDialogButtons::OkCancelCustom("儲存".into(), "取消".into()))
-        .blocking_show();
+        let confirmed = app
+            .dialog()
+            .message(detail)
+            .title("儲存設定檔")
+            .kind(if changed { MessageDialogKind::Warning } else { MessageDialogKind::Info })
+            .buttons(MessageDialogButtons::OkCancelCustom("儲存".into(), "取消".into()))
+            .blocking_show();
 
-    if !confirmed {
-        return Ok(SavedFileResult {
-            saved: false,
-            path: String::new(),
-            name: String::new(),
-            mtime_ms: 0.0,
-            backup_path: None,
-        });
-    }
+        if !confirmed {
+            return Ok(SavedFileResult {
+                saved: false,
+                path: String::new(),
+                name: String::new(),
+                mtime_ms: 0.0,
+                backup_path: None,
+            });
+        }
 
-    let res = write_settings_file(&path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
-    if let Ok(mut allowed) = state.allowed_files.lock() {
-        allowed.insert(path);
+        let res = write_settings_file(&path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
+        if let Ok(mut allowed) = state.allowed_files.lock() {
+            allowed.insert(path);
+        }
+        Ok(res)
     }
-    Ok(res)
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_save_as(
     app: AppHandle,
@@ -386,46 +420,53 @@ fn desktop_save_as(
     text: String,
     default_path: Option<String>,
 ) -> Result<SavedFileResult, String> {
-    let mut builder = app
-        .dialog()
-        .file()
-        .set_title("另存設定檔")
-        .add_filter("遊戲設定檔", &["json"]);
+    #[cfg(not(desktop))]
+    {
+        Err("行動版不支援本機檔案系統操作".into())
+    }
+    #[cfg(desktop)]
+    {
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title("另存設定檔")
+            .add_filter("遊戲設定檔", &["json"]);
 
-    if let Some(dp) = default_path {
-        let p = PathBuf::from(&dp);
-        if p.is_absolute() {
-            if let Some(parent) = p.parent() {
-                builder = builder.set_directory(parent);
+        if let Some(dp) = default_path {
+            let p = PathBuf::from(&dp);
+            if p.is_absolute() {
+                if let Some(parent) = p.parent() {
+                    builder = builder.set_directory(parent);
+                }
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    builder = builder.set_file_name(name);
+                }
+            } else if !dp.is_empty() {
+                builder = builder.set_directory(default_dialog_dir()).set_file_name(&dp);
             }
-            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                builder = builder.set_file_name(name);
-            }
-        } else if !dp.is_empty() {
-            builder = builder.set_directory(default_dialog_dir()).set_file_name(&dp);
+        } else {
+            builder = builder
+                .set_directory(default_dialog_dir())
+                .set_file_name("settings.json");
         }
-    } else {
-        builder = builder
-            .set_directory(default_dialog_dir())
-            .set_file_name("settings.json");
-    }
 
-    let Some(file_path) = builder.blocking_save_file().and_then(|p| p.into_path().ok()) else {
-        return Ok(SavedFileResult {
-            saved: false,
-            path: String::new(),
-            name: String::new(),
-            mtime_ms: 0.0,
-            backup_path: None,
-        });
-    };
+        let Some(file_path) = builder.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok(SavedFileResult {
+                saved: false,
+                path: String::new(),
+                name: String::new(),
+                mtime_ms: 0.0,
+                backup_path: None,
+            });
+        };
 
-    let bdir = backup_dir(&app)?;
-    let res = write_settings_file(&file_path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
-    if let Ok(mut allowed) = state.allowed_files.lock() {
-        allowed.insert(file_path);
+        let bdir = backup_dir(&app)?;
+        let res = write_settings_file(&file_path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
+        if let Ok(mut allowed) = state.allowed_files.lock() {
+            allowed.insert(file_path);
+        }
+        Ok(res)
     }
-    Ok(res)
 }
 
 #[tauri::command]
@@ -436,61 +477,85 @@ fn desktop_workshop(app: AppHandle, state: State<'_, AppState>) -> WorkshopResul
     scan_workshop_inner(&app, &state, true)
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_workshop_choose(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<WorkshopResult>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("選擇 Steam 工作坊資料夾（workshop/content/2976890）")
-        .set_directory(default_dialog_dir())
-        .blocking_pick_folder();
+    #[cfg(not(desktop))]
+    {
+        Ok(None)
+    }
+    #[cfg(desktop)]
+    {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("選擇 Steam 工作坊資料夾（workshop/content/2976890）")
+            .set_directory(default_dialog_dir())
+            .blocking_pick_folder();
 
-    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else {
-        return Ok(None);
-    };
-    if read_workshop_dir(&dir).is_empty() {
-        return Err("這個資料夾中找不到工作坊卡包（pack.json）".into());
+        let Some(dir) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        if read_workshop_dir(&dir).is_empty() {
+            return Err("這個資料夾中找不到工作坊卡包（pack.json）".into());
+        }
+        let mut chosen = load_chosen_workshop_dirs(&app);
+        if !chosen.contains(&dir) {
+            chosen.push(dir);
+            save_chosen_workshop_dirs(&app, &chosen)?;
+        }
+        let include_auto = load_consent(&app);
+        Ok(Some(scan_workshop_inner(&app, &state, include_auto)))
     }
-    let mut chosen = load_chosen_workshop_dirs(&app);
-    if !chosen.contains(&dir) {
-        chosen.push(dir);
-        save_chosen_workshop_dirs(&app, &chosen)?;
-    }
-    let include_auto = load_consent(&app);
-    Ok(Some(scan_workshop_inner(&app, &state, include_auto)))
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_workshop_reveal(
     app: AppHandle,
     state: State<'_, AppState>,
     file_id: String,
 ) -> Result<(), String> {
-    let target = state
-        .workshop_items
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&file_id).cloned());
-    if let Some(pack_path) = target {
-        app.opener()
-            .reveal_item_in_dir(&pack_path)
-            .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+    #[cfg(not(desktop))]
+    {
+        Ok(())
     }
-    Ok(())
+    #[cfg(desktop)]
+    {
+        let target = state
+            .workshop_items
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&file_id).cloned());
+        if let Some(pack_path) = target {
+            app.opener()
+                .reveal_item_in_dir(&pack_path)
+                .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+        }
+        Ok(())
+    }
 }
 
+#[allow(unused_variables)]
 #[tauri::command]
 fn desktop_reveal(app: AppHandle, file: String) -> Result<(), String> {
-    let path = PathBuf::from(&file);
-    if path.is_absolute() && file.to_lowercase().ends_with(".json") && path.exists() {
-        app.opener()
-            .reveal_item_in_dir(&path)
-            .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+    #[cfg(not(desktop))]
+    {
+        Ok(())
     }
-    Ok(())
+    #[cfg(desktop)]
+    {
+        let path = PathBuf::from(&file);
+        if path.is_absolute() && file.to_lowercase().ends_with(".json") && path.exists() {
+            app.opener()
+                .reveal_item_in_dir(&path)
+                .map_err(|e| format!("無法在檔案總管中顯示：{e}"))?;
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]

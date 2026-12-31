@@ -9,6 +9,7 @@
  */
 (() => {
   if (window.desktop) return;
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
   const invoke = window.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') return;
 

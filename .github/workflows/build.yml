@@ -3,7 +3,7 @@ name: Build Tauri (Windows)
 on:
   push:
     branches: [main, master]
-    tags: ["v*"]
+    tags: ["v*", "!v*-*"]
   pull_request:
     branches: [main, master]
   workflow_dispatch:
