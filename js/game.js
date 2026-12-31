@@ -419,16 +419,249 @@ export function computeWhiteboardFontSize(text, { isImage = false } = {}) {
 }
 
 /**
+ * 依題目空格數拆分題庫為「單格題」與「雙格題」。
+ * @param {object[]} questions
+ */
+export function splitQuestionsByBlanks(questions) {
+  const list = Array.isArray(questions) ? questions : [];
+  return {
+    oneBlank: list.filter((q) => questionBlankCount(q) === 1),
+    twoBlank: list.filter((q) => questionBlankCount(q) === 2),
+  };
+}
+
+/**
+ * 檢查卡包是否具備「一般反轉」1張 / 2張 條件：
+ * - 1張：至少 1 張答案卡 + 至少 1 張單格題目
+ * - 2張：至少 2 張不同答案卡 + 至少 1 張雙格題目
+ * @param {object} pack
+ * @returns {{canOne: boolean, canTwo: boolean}}
+ */
+export function getReverseTextAvailability(pack) {
+  const answersLen = new Set((pack?.answers ?? []).map(answerKey).filter(Boolean)).size;
+  const { oneBlank, twoBlank } = splitQuestionsByBlanks(pack?.questions ?? []);
+  return {
+    canOne: answersLen >= 1 && oneBlank.length > 0,
+    canTwo: answersLen >= 2 && twoBlank.length > 0,
+  };
+}
+
+/**
+ * 抽取指定張數的「不重複」答案卡作為反轉模式白板主角。
+ * 若可用不重複答案少於 count，回傳 null（絕不重複補齊）。
+ */
+function drawReversePromptAnswers(answers, count, { exclude = [], rng = Math.random } = {}) {
+  const uniqueMap = new Map();
+  for (const a of answers ?? []) {
+    const key = answerKey(a);
+    if (key && !uniqueMap.has(key)) uniqueMap.set(key, a);
+  }
+  const uniqueAll = [...uniqueMap.values()];
+  if (uniqueAll.length < count) return null;
+
+  const excludeSet = new Set(exclude.map(answerKey).filter(Boolean));
+  const fresh = uniqueAll.filter((a) => !excludeSet.has(answerKey(a)));
+  const pool = fresh.length >= count ? fresh : uniqueAll;
+
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, count);
+}
+
+/**
+ * 抽取指定數量的題目卡作為反轉模式手牌（不重複，避免 excludeKeys）。
+ */
+function drawQuestionHand(questions, count = HAND_SIZE, { excludeKeys = [], rng = Math.random } = {}) {
+  if (!Array.isArray(questions) || questions.length === 0 || count <= 0) return [];
+  const excludeSet = new Set(excludeKeys);
+  const pool = questions.filter((q) => !excludeSet.has(questionKey(q)));
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, count).map((q) => structuredClone(q));
+}
+
+/**
+ * 建立「一般反轉」回合狀態：
+ * - promptCount === 1：白板 1 張答案卡，手牌只抽單格題目
+ * - promptCount === 2：白板 2 張不重複答案卡，手牌只抽雙格題目
+ * 條件不符時自動退回另一種可玩張數；若皆不可玩回傳 null。
+ */
+export function createReverseRoundState(pack, { promptCount = 1, prevPrompt = null, rng = Math.random } = {}) {
+  const avail = getReverseTextAvailability(pack);
+  let actualCount = promptCount === 2 ? 2 : 1;
+  if (actualCount === 2 && !avail.canTwo) actualCount = avail.canOne ? 1 : 0;
+  if (actualCount === 1 && !avail.canOne) actualCount = avail.canTwo ? 2 : 0;
+  if (!actualCount) return null;
+
+  const { oneBlank, twoBlank } = splitQuestionsByBlanks(pack?.questions ?? []);
+  const questionPool = actualCount === 2 ? twoBlank : oneBlank;
+  const exclude = Array.isArray(prevPrompt) ? prevPrompt : [];
+  const promptAnswers = drawReversePromptAnswers(pack?.answers ?? [], actualCount, { exclude, rng });
+  if (!promptAnswers) return null;
+  const hand = drawQuestionHand(questionPool, HAND_SIZE, { rng });
+  if (!hand.length) return null;
+
+  return {
+    mode: 'text',
+    reverse: true,
+    promptCount: actualCount,
+    question: promptAnswers,
+    blanksCount: 1,
+    hand,
+    selectedAnswers: [null],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 建立「圖片反轉／動圖反轉」回合狀態：
+ * 白板 1 張圖片／動圖，手牌為情境文字卡（最多 11 張）。
+ */
+export function createReverseImageRoundState(pack, { prevPromptUrl = null, rng = Math.random } = {}) {
+  const imageAnswers = pack?.imageAnswers ?? [];
+  const imageQuestions = pack?.imageQuestions ?? [];
+  if (!imageAnswers.length || !imageQuestions.length) return null;
+
+  const prevUrl = prevPromptUrl ? String(prevPromptUrl).trim() : '';
+  const candidates = prevUrl && imageAnswers.length > 1
+    ? imageAnswers.filter((c) => String(c?.url ?? '').trim() !== prevUrl)
+    : imageAnswers;
+  const pool = candidates.length > 0 ? candidates : imageAnswers;
+  const pickedImg = structuredClone(pool[Math.floor(rng() * pool.length)]);
+
+  const uniqueScenarios = [...new Map(
+    imageQuestions.map((q) => [imageQuestionKey(q), String(q)]).filter(([k]) => Boolean(k)),
+  ).values()];
+  const shuffled = [...uniqueScenarios];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  const hand = shuffled.slice(0, HAND_SIZE);
+  if (!hand.length) return null;
+
+  return {
+    mode: 'image',
+    reverse: true,
+    promptCount: 1,
+    question: pickedImg,
+    blanksCount: 1,
+    hand,
+    selectedAnswers: [null],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 反轉模式：更換白板主角（答案卡／圖片卡／動圖卡），並將已選卡片退回手牌。
+ */
+export function refreshReverseRoundPrompt(round, pack, rng = Math.random) {
+  if (!round || !round.reverse || round.isSubmitted) return false;
+  if (round.selectedAnswers[0] !== null) {
+    round.hand.push(round.selectedAnswers[0]);
+    round.selectedAnswers = [null];
+  }
+  if (round.mode === 'image') {
+    const imageAnswers = pack?.imageAnswers ?? [];
+    if (!imageAnswers.length) return false;
+    const prevUrl = String(round.question?.url ?? '').trim();
+    const candidates = prevUrl && imageAnswers.length > 1
+      ? imageAnswers.filter((c) => String(c?.url ?? '').trim() !== prevUrl)
+      : imageAnswers;
+    const pool = candidates.length > 0 ? candidates : imageAnswers;
+    round.question = structuredClone(pool[Math.floor(rng() * pool.length)]);
+    return true;
+  }
+  const nextAnswers = drawReversePromptAnswers(pack?.answers ?? [], round.promptCount === 2 ? 2 : 1, {
+    exclude: Array.isArray(round.question) ? round.question : [],
+    rng,
+  });
+  if (!nextAnswers) return false;
+  round.question = nextAnswers;
+  return true;
+}
+
+/**
+ * 反轉模式：重抽底部手牌（題目卡或情境卡），保留目前已選定的卡片。
+ */
+export function redrawReverseRoundHand(round, pack, rng = Math.random) {
+  if (!round || !round.reverse || round.isSubmitted) return false;
+  const placed = round.selectedAnswers[0] !== null ? [round.selectedAnswers[0]] : [];
+  const drawCount = Math.max(1, HAND_SIZE - placed.length);
+
+  if (round.mode === 'image') {
+    const imageQuestions = pack?.imageQuestions ?? [];
+    if (!imageQuestions.length) return false;
+    const placedSet = new Set(placed.map(imageQuestionKey));
+    const pool = [...new Map(
+      imageQuestions.map((q) => [imageQuestionKey(q), String(q)]).filter(([k]) => k && !placedSet.has(k)),
+    ).values()];
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    round.hand = shuffled.slice(0, drawCount);
+    return true;
+  }
+
+  const { oneBlank, twoBlank } = splitQuestionsByBlanks(pack?.questions ?? []);
+  const questionPool = round.promptCount === 2 ? twoBlank : oneBlank;
+  if (!questionPool.length) return false;
+  round.hand = drawQuestionHand(questionPool, drawCount, {
+    excludeKeys: placed.map(questionKey),
+    rng,
+  });
+  return true;
+}
+
+/**
  * 提交本回合填空，回傳歷史紀錄物件。
+ * 反轉模式提交時會自動正規化為 { question: 題目/情境, answers: 答案/圖片, reverse: true }，
+ * 以便共用既有的歷史紀錄列表與 Canvas 2D 匯出圖片功能。
  */
 export function submitRound(round, now = Date.now()) {
   if (!canSubmitRound(round)) return null;
   round.isSubmitted = true;
   const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
   round.lastRecordId = id;
+  if (round.reverse) {
+    if (round.mode === 'image') {
+      return {
+        id,
+        mode: 'image',
+        reverse: true,
+        question: String(round.selectedAnswers[0]),
+        answers: [structuredClone(round.question)],
+        timestamp: now,
+      };
+    }
+    const pickedQ = structuredClone(round.selectedAnswers[0]);
+    const needed = questionBlankCount(pickedQ);
+    const promptAns = Array.isArray(round.question)
+      ? round.question.slice(0, needed).map((a) => String(a))
+      : [String(round.question)];
+    return {
+      id,
+      mode: 'text',
+      reverse: true,
+      question: pickedQ,
+      answers: promptAns,
+      timestamp: now,
+    };
+  }
   return {
     id,
     mode: round.mode === 'image' ? 'image' : 'text',
+    reverse: false,
     question: structuredClone(round.question),
     answers: round.selectedAnswers.filter((a) => a !== null).map((a) => structuredClone(a)),
     timestamp: now,
@@ -477,10 +710,13 @@ export function loadPlaySession(sessionStore, entryId) {
       return null;
     }
     const mode = data.mode === 'image' ? 'image' : 'text';
+    const reverse = Boolean(data.reverse);
     return {
       mode,
+      reverse,
+      promptCount: data.promptCount === 2 ? 2 : 1,
       question: data.question,
-      blanksCount: mode === 'image' ? 1 : questionBlankCount(data.question),
+      blanksCount: (mode === 'image' || reverse) ? 1 : questionBlankCount(data.question),
       hand: data.hand,
       selectedAnswers: data.selectedAnswers,
       isSubmitted: Boolean(data.isSubmitted),
@@ -638,7 +874,7 @@ export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.fillText(`填空派對${record?.reverse ? '｜反轉' : ''}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 繪製內文與答案
@@ -815,7 +1051,7 @@ export async function renderImageRecordToDataUrl(record, { packLabel = '填空�
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對｜圖片模式｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.fillText(`填空派對｜${record?.reverse ? '圖片反轉' : '圖片模式'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 情境文字

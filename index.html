@@ -27,7 +27,6 @@
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
-      <button type="button" id="btn-onboarding" title="查看新手教學導覽">? 教學</button>
       <button type="button" id="btn-update" hidden>檢查更新</button>
     </nav>
   </header>
@@ -138,7 +137,7 @@
     <section class="card panel" id="panel-questions" role="tabpanel" aria-labelledby="tab-questions">
       <div class="input-mode-bar" role="group" aria-label="題目輸入模式">
         <button type="button" id="q-mode-seg" class="mode-pill active" aria-pressed="true">三段式輸入</button>
-        <button type="button" id="q-mode-smart" class="mode-pill" aria-pressed="false">智慧單欄輸入（OO / {} / [] / __）</button>
+        <button type="button" id="q-mode-smart" class="mode-pill" aria-pressed="false">智慧單欄輸入</button>
       </div>
       <form class="add-bar add-question" id="add-question-form" autocomplete="off">
         <div class="q-inputs">
@@ -299,17 +298,36 @@
       <div class="game-hud">
         <div class="game-hud-group">
           <button type="button" id="game-back" class="game-hud-btn">← 返回</button>
-          <div class="game-pack-anchor">
+
+          <!-- 模式切換（獨立彈窗） -->
+          <div class="game-pack-anchor" id="game-mode-anchor">
+            <button type="button" id="game-mode-btn" class="game-hud-btn" aria-expanded="false" aria-controls="game-mode-popover">
+              🎮 <span id="game-mode-label">一般</span>
+            </button>
+            <div id="game-mode-popover" class="game-pack-popover game-mode-popover" role="dialog" aria-label="切換試玩模式" hidden>
+              <div class="game-popover-head">
+                <span class="game-popover-title">選擇玩法模式</span>
+                <button type="button" id="game-mode-close" class="game-popover-close" aria-label="關閉">✕</button>
+              </div>
+              <div class="game-mode-grid" id="game-mode-grid">
+                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="false">一般</button>
+                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="true">一般反轉</button>
+                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="false">圖片</button>
+                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="true">圖片反轉</button>
+                <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="false">動圖</button>
+                <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="true">動圖反轉</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 純選卡包（獨立彈窗） -->
+          <div class="game-pack-anchor" id="game-pack-anchor">
             <button type="button" id="game-pack-btn" class="game-hud-btn" aria-expanded="false" aria-controls="game-pack-popover">
               <span id="game-title">選卡包 (0)</span>
             </button>
             <div id="game-pack-popover" class="game-pack-popover" role="dialog" aria-label="選擇試玩卡包" hidden>
               <div class="game-popover-head">
-                <div class="game-mode-tabs" role="tablist" aria-label="試玩模式">
-                  <button type="button" id="game-mode-text" role="tab" aria-selected="true">一般文字</button>
-                  <button type="button" id="game-mode-image" role="tab" aria-selected="false">圖片模式</button>
-                  <button type="button" id="game-mode-gif" role="tab" aria-selected="false">動圖模式</button>
-                </div>
+                <span class="game-popover-title" id="game-pack-popover-title">選擇卡包</span>
                 <button type="button" id="game-pack-close" class="game-popover-close" aria-label="關閉">✕</button>
               </div>
               <div class="game-popover-quick">
@@ -334,6 +352,10 @@
       <!-- 中央白板主舞台 -->
       <div class="game-whiteboard">
         <div class="game-board-actions">
+          <div class="game-reverse-count" id="game-reverse-count-wrap" role="group" aria-label="反轉答案張數" hidden>
+            <button type="button" id="game-reverse-1" data-rev-count="1" aria-pressed="true">1張</button>
+            <button type="button" id="game-reverse-2" data-rev-count="2" aria-pressed="false">2張</button>
+          </div>
           <button type="button" id="game-refresh-question" class="game-hud-btn compact">↻ 換題</button>
           <button type="button" id="game-redraw-hand" class="game-hud-btn compact">↻ 重抽</button>
           <button type="button" id="game-submit" class="game-hud-btn compact primary" disabled>✓ 提交</button>
@@ -808,22 +830,6 @@
         <button type="button" id="play-history-clear" class="danger">清空此卡包紀錄</button>
         <span class="spacer"></span>
         <button value="close" class="primary">關閉</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- 新手教學導覽 -->
-  <dialog id="dlg-onboarding" aria-labelledby="onboarding-title">
-    <form method="dialog" class="dialog-body onboarding-body">
-      <div class="onboarding-icon" id="onboarding-icon" aria-hidden="true">✨</div>
-      <h2 id="onboarding-title">歡迎來到災難公關編輯器＆填空派對！</h2>
-      <p class="onboarding-desc" id="onboarding-desc"></p>
-      <div class="onboarding-dots" id="onboarding-dots" aria-hidden="true"></div>
-      <div class="dialog-actions onboarding-actions">
-        <button type="button" id="onboarding-prev">← 上一步</button>
-        <button value="close" id="onboarding-skip">略過</button>
-        <span class="spacer"></span>
-        <button type="button" id="onboarding-next" class="primary">下一步 →</button>
       </div>
     </form>
   </dialog>
