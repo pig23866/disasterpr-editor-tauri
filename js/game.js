@@ -343,7 +343,7 @@ export function combinePlayablePacks(packs, mode = 'text') {
     }
     return {
       mode: mode === 'gif' ? 'gif' : 'image',
-      label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個${mode === 'gif' ? '動圖' : '圖片'}卡包`,
+      label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個${mode === 'gif' ? '動圖' : '簡報'}卡包`,
       questions: [],
       answers: [],
       imageQuestions,
@@ -371,7 +371,7 @@ export function combinePlayablePacks(packs, mode = 'text') {
   }
   return {
     mode: 'general',
-    label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個一般卡包`,
+    label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個經典卡包`,
     questions,
     answers,
     imageQuestions: [],
@@ -874,7 +874,7 @@ export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對${record?.reverse ? '｜反轉' : ''}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.fillText(`填空派對｜${record?.reverse ? '經典反轉' : '經典'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 繪製內文與答案
@@ -1051,7 +1051,7 @@ export async function renderImageRecordToDataUrl(record, { packLabel = '填空�
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對｜${record?.reverse ? '圖片反轉' : '圖片模式'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  ctx.fillText(`填空派對｜${record?.reverse ? '簡報反轉' : '簡報'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 情境文字

@@ -926,12 +926,12 @@ function renderKind(kind) {
 
 function packModeShortLabel(mode) {
   const m = normalizePackMode(mode);
-  return m === PACK_MODE.GIF ? '動圖' : (m === PACK_MODE.IMAGE ? '圖片' : '一般');
+  return m === PACK_MODE.GIF ? '動圖' : (m === PACK_MODE.IMAGE ? '簡報' : '經典');
 }
 
 function packModeFullLabel(mode) {
   const m = normalizePackMode(mode);
-  return m === PACK_MODE.GIF ? '動圖模式 (gif)' : (m === PACK_MODE.IMAGE ? '圖片模式 (image)' : '一般模式 (general)');
+  return m === PACK_MODE.GIF ? '動圖模式 (gif)' : (m === PACK_MODE.IMAGE ? '簡報模式 (image)' : '經典模式 (general)');
 }
 
 function packModeTagClass(mode) {
@@ -981,7 +981,7 @@ function renderMeta() {
   const gifMode = mode === PACK_MODE.GIF;
   $('pack-label').value = pack.label;
   const modeBadge = $('pack-mode');
-  modeBadge.textContent = gifMode ? '動圖 (gif)' : (imageMode ? '圖片 (image)' : '一般 (general)');
+  modeBadge.textContent = gifMode ? '動圖 (gif)' : (imageMode ? '簡報 (image)' : '經典 (general)');
   modeBadge.classList.toggle('image', imageMode);
   modeBadge.classList.toggle('gif', gifMode);
   $('pack-created').textContent = formatDate(pack.createdAt);
@@ -2413,7 +2413,7 @@ function updateExportText() {
     }));
   } else if (mode === 'html') {
     $('export-html-summary').textContent = imageMode
-      ? `將圖片卡包「${packDisplayName(state.pack)}」（${state.pack.imageQuestions?.length ?? 0} 張情境卡、${state.pack.imageAnswers?.length ?? 0} 張圖片卡，含即時搜尋）匯出為獨立 HTML 網頁檔案。`
+      ? `將${packModeShortLabel(state.pack.mode)}卡包「${packDisplayName(state.pack)}」（${state.pack.imageQuestions?.length ?? 0} 張情境卡、${state.pack.imageAnswers?.length ?? 0} 張圖片卡，含即時搜尋）匯出為獨立 HTML 網頁檔案。`
       : `將「${packDisplayName(state.pack)}」（${state.pack.questions.length} 題、${state.pack.answers.length} 個答案，含 <#RRGGBB> 文字顏色與即時搜尋）匯出為獨立 HTML 網頁檔案，方便瀏覽與分享。`;
   }
 }
@@ -2527,7 +2527,7 @@ function updateMergePreview() {
   } else {
     const dup = stats.duplicateQuestions + stats.duplicateAnswers;
     $('merge-preview').textContent =
-      `合併 ${packs.length} 個一般卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
+      `合併 ${packs.length} 個經典卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
       (dup ? `（剔除 ${stats.duplicateQuestions} 個重複題目、${stats.duplicateAnswers} 個重複答案）` : '（沒有重複項目）');
   }
 }
@@ -2910,7 +2910,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
     (reused ? `${reused} 個與列表中現有的卡包相同，直接沿用` : '') + '。',
   ];
   if (doc.imageContentCount) {
-    lines.push(`設定檔中有 ${doc.imageContentCount} 個圖片卡包，目前無法編輯，下載設定檔時會原樣保留。`);
+    lines.push(`設定檔中有 ${doc.imageContentCount} 個簡報卡包，目前無法編輯，下載設定檔時會原樣保留。`);
   }
   notice(lines);
   if (open) openSettings();
@@ -2964,7 +2964,7 @@ function renderSettings() {
   }
   $('settings-info').textContent =
     `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
-    (doc.imagePageCount ? `圖片卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
+    (doc.imagePageCount ? `簡報卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
 
   $('slot-list').replaceChildren(...slots.map((slot, i) => {
     const select = el('select', { 'aria-label': `欄位 ${i + 1} 的卡包`, dataset: { slot: i } });
@@ -2974,7 +2974,7 @@ function renderSettings() {
       select.append(el('option', { value: '__missing__', textContent: `（已刪除，保留原本內容：${label}）` }));
     }
     for (const entry of state.library.entries) {
-      if (isMediaPack(entry.pack)) continue; // 設定檔文字欄位僅允許一般模式卡包
+      if (isMediaPack(entry.pack)) continue; // 設定檔文字欄位僅允許經典模式卡包
       select.append(el('option', {
         value: entry.id,
         textContent: `${packDisplayName(entry.pack)}（${entry.pack.questions.length} 題・${entry.pack.answers.length} 答）`,
@@ -3220,9 +3220,9 @@ function updateMulti() {
       $('multi-label').placeholder = '';
     } else if (modes.size > 1) {
       ready = false;
-      $('multi-merge-preview').textContent = '⚠ 無法同時合併不同模式（一般／圖片／動圖）的卡包。';
+      $('multi-merge-preview').textContent = '⚠ 無法同時合併不同模式（經典／簡報／動圖）的卡包。';
       $('multi-text').value = '';
-      warning = '不同模式（一般／圖片／動圖）的卡包不能合併在一起，請只勾選同一種模式。';
+      warning = '不同模式（經典／簡報／動圖）的卡包不能合併在一起，請只勾選同一種模式。';
     } else {
       const { pack, stats, placeholder } = multiMergeResult(entries);
       $('multi-label').placeholder = placeholder;
@@ -3234,7 +3234,7 @@ function updateMulti() {
       } else {
         const dup = stats.duplicateQuestions + stats.duplicateAnswers;
         $('multi-merge-preview').textContent =
-          `${entries.length} 個一般卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
+          `${entries.length} 個經典卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
           (dup ? `（剔除 ${stats.duplicateQuestions} 個重複題目、${stats.duplicateAnswers} 個重複答案）` : '（沒有重複項目）');
       }
       $('multi-text').value = serializePack(pack, { style: multiStyle() });
@@ -3249,7 +3249,7 @@ function updateMulti() {
       ready = false;
     } else if (entries.some((e) => isMediaPack(e.pack))) {
       ready = false;
-      warning = '遊戲設定檔文字卡包欄位僅支援「一般模式」卡包，請取消勾選圖片／動圖模式卡包。';
+      warning = '遊戲設定檔文字卡包欄位僅支援「經典模式」卡包，請取消勾選簡報／動圖模式卡包。';
     } else {
       const { doc, fileName, slots } = state.settings;
       const r = multiAssignResult(entries);
@@ -3675,7 +3675,7 @@ let pendingWorkshopCopy = null;
 function formatPackModeCounts(pack) {
   return isMediaPack(pack)
     ? `${packModeShortLabel(pack.mode)}模式：${pack.imageQuestions?.length ?? 0} 張情境卡、${pack.imageAnswers?.length ?? 0} 張圖片卡`
-    : `一般模式：${pack.questions?.length ?? 0} 個題目、${pack.answers?.length ?? 0} 個答案`;
+    : `經典模式：${pack.questions?.length ?? 0} 個題目、${pack.answers?.length ?? 0} 個答案`;
 }
 
 function openWorkshopCopy(item, result) {
@@ -3978,7 +3978,7 @@ function playableEntriesForMode(mode) {
 }
 
 function gameModeDisplayName(mode, reverse = false) {
-  const base = mode === 'gif' ? '動圖' : (mode === 'image' ? '圖片' : '一般');
+  const base = mode === 'gif' ? '動圖' : (mode === 'image' ? '簡報' : '經典');
   return reverse ? `${base}反轉` : base;
 }
 
@@ -4101,7 +4101,7 @@ function openGameView() {
       state.gameSelectedPackIds = [state.entry.id];
     }
   } else if (!syncGameSelection()) {
-    toast('目前沒有可試玩的卡包（一般模式需至少 1 題＋1 答；圖片／動圖模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
+    toast('目前沒有可試玩的卡包（經典模式需至少 1 題＋1 答；簡報／動圖模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
     return;
   }
   state.view = 'game';
@@ -4186,7 +4186,7 @@ function toggleGamePackPopover() {
 
 function renderGamePackPopover() {
   const mode = state.gameMode;
-  const titleMap = { text: '選擇一般卡包', image: '選擇圖片卡包', gif: '選擇動圖卡包' };
+  const titleMap = { text: '選擇經典卡包', image: '選擇簡報卡包', gif: '選擇動圖卡包' };
   $('game-pack-popover-title').textContent = titleMap[mode] ?? '選擇卡包';
 
   const entries = entriesForGameMode(mode);
@@ -4194,7 +4194,7 @@ function renderGamePackPopover() {
   const list = $('game-pack-list');
 
   if (!entries.length) {
-    const emptyLabel = mode === 'gif' ? '目前沒有動圖模式卡包' : (mode === 'image' ? '目前沒有圖片模式卡包' : '目前沒有一般文字卡包');
+    const emptyLabel = mode === 'gif' ? '目前沒有動圖模式卡包' : (mode === 'image' ? '目前沒有簡報模式卡包' : '目前沒有經典模式卡包');
     list.replaceChildren(el('p', { class: 'game-pack-empty', textContent: emptyLabel }));
   } else {
     list.replaceChildren(...entries.map((e) => {
@@ -4697,7 +4697,7 @@ function renderPlayHistoryModal() {
     const timeText = rec.timestamp
       ? new Date(rec.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
       : '';
-    const modeTag = isImage ? (rec.reverse ? '圖片反轉・' : '圖片模式・') : (rec.reverse ? '反轉・' : '');
+    const modeTag = isImage ? (rec.reverse ? '簡報反轉・' : '簡報・') : (rec.reverse ? '經典反轉・' : '');
     const foot = el('div', { class: 'play-history-foot' },
       el('span', { textContent: `${modeTag}${timeText}` }),
       saveBtn,

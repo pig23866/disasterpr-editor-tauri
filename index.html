@@ -66,8 +66,8 @@
     </div>
     <div class="mode-filter-bar" id="pack-filter-tabs" role="tablist" aria-label="卡包分類篩選">
       <button type="button" role="tab" data-pack-filter="all" aria-selected="true">全部 <span class="badge" id="pack-filter-count-all">0</span></button>
-      <button type="button" role="tab" data-pack-filter="general" aria-selected="false">一般 <span class="badge" id="pack-filter-count-general">0</span></button>
-      <button type="button" role="tab" data-pack-filter="image" aria-selected="false">圖片 <span class="badge" id="pack-filter-count-image">0</span></button>
+      <button type="button" role="tab" data-pack-filter="general" aria-selected="false">經典 <span class="badge" id="pack-filter-count-general">0</span></button>
+      <button type="button" role="tab" data-pack-filter="image" aria-selected="false">簡報 <span class="badge" id="pack-filter-count-image">0</span></button>
       <button type="button" role="tab" data-pack-filter="gif" aria-selected="false">動圖 <span class="badge" id="pack-filter-count-gif">0</span></button>
     </div>
     <ul class="pack-list" id="pack-list"></ul>
@@ -222,7 +222,7 @@
 
     <section class="card panel" id="panel-image-questions" role="tabpanel" aria-labelledby="tab-image-questions" hidden>
       <form class="add-bar" id="add-image-question-form" autocomplete="off">
-        <input name="imageQuestion" id="add-image-question-input" type="text" placeholder="輸入圖片模式情境內容後按 Enter…" aria-label="新情境卡內容">
+        <input name="imageQuestion" id="add-image-question-input" type="text" placeholder="輸入簡報／動圖情境內容後按 Enter…" aria-label="新情境卡內容">
         <button type="submit" class="primary">新增情境卡</button>
       </form>
       <p class="hint" id="add-image-question-error" role="alert" hidden></p>
@@ -302,7 +302,7 @@
           <!-- 模式切換（獨立彈窗） -->
           <div class="game-pack-anchor" id="game-mode-anchor">
             <button type="button" id="game-mode-btn" class="game-hud-btn" aria-expanded="false" aria-controls="game-mode-popover">
-              🎮 <span id="game-mode-label">一般</span>
+              🎮 <span id="game-mode-label">經典</span>
             </button>
             <div id="game-mode-popover" class="game-pack-popover game-mode-popover" role="dialog" aria-label="切換試玩模式" hidden>
               <div class="game-popover-head">
@@ -310,10 +310,10 @@
                 <button type="button" id="game-mode-close" class="game-popover-close" aria-label="關閉">✕</button>
               </div>
               <div class="game-mode-grid" id="game-mode-grid">
-                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="false">一般</button>
-                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="true">一般反轉</button>
-                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="false">圖片</button>
-                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="true">圖片反轉</button>
+                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="false">經典</button>
+                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="true">經典反轉</button>
+                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="false">簡報</button>
+                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="true">簡報反轉</button>
                 <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="false">動圖</button>
                 <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="true">動圖反轉</button>
               </div>
@@ -636,7 +636,7 @@
   <dialog id="dlg-new-pack" aria-labelledby="dlg-new-pack-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-new-pack-title">新增卡包</h2>
-      <p class="hint">一般模式（文字：題目＋答案）、圖片模式（情境＋圖片）與動圖模式（情境＋GIF 動圖）必須分開管理，建立後即固定為該模式。</p>
+      <p class="hint">經典模式（文字：題目＋答案）、簡報模式（情境＋圖片）與動圖模式（情境＋GIF 動圖）必須分開管理，建立後即固定為該模式。</p>
       <div class="field">
         <label for="new-pack-label">卡包名稱</label>
         <input id="new-pack-label" type="text" autocomplete="off" placeholder="例如：我的卡包">
@@ -645,11 +645,11 @@
         <legend>卡包模式</legend>
         <label class="mode-choice-card">
           <input type="radio" name="new-pack-mode" value="general" checked>
-          <span><strong>一般模式</strong>（<code>mode: general</code>）<br><small>題目卡 ＋ 答案卡（文字）</small></span>
+          <span><strong>經典模式</strong>（<code>mode: general</code>）<br><small>題目卡 ＋ 答案卡（文字）</small></span>
         </label>
         <label class="mode-choice-card">
           <input type="radio" name="new-pack-mode" value="image">
-          <span><strong>圖片模式</strong>（<code>mode: image</code>）<br><small>情境卡 ＋ 圖片卡（圖片網址）</small></span>
+          <span><strong>簡報模式</strong>（<code>mode: image</code>）<br><small>情境卡 ＋ 圖片卡（圖片網址）</small></span>
         </label>
         <label class="mode-choice-card">
           <input type="radio" name="new-pack-mode" value="gif">
@@ -757,8 +757,8 @@
       <p class="field-error" id="workshop-error" role="alert" hidden></p>
       <div class="mode-filter-bar" id="workshop-filter-tabs" role="tablist" aria-label="工作坊卡包分類篩選">
         <button type="button" role="tab" data-workshop-filter="all" aria-selected="true">全部 <span class="badge" id="workshop-filter-count-all">0</span></button>
-        <button type="button" role="tab" data-workshop-filter="general" aria-selected="false">一般 <span class="badge" id="workshop-filter-count-general">0</span></button>
-        <button type="button" role="tab" data-workshop-filter="image" aria-selected="false">圖片 <span class="badge" id="workshop-filter-count-image">0</span></button>
+        <button type="button" role="tab" data-workshop-filter="general" aria-selected="false">經典 <span class="badge" id="workshop-filter-count-general">0</span></button>
+        <button type="button" role="tab" data-workshop-filter="image" aria-selected="false">簡報 <span class="badge" id="workshop-filter-count-image">0</span></button>
         <button type="button" role="tab" data-workshop-filter="gif" aria-selected="false">動圖 <span class="badge" id="workshop-filter-count-gif">0</span></button>
       </div>
       <ul class="workshop-list" id="workshop-list"></ul>

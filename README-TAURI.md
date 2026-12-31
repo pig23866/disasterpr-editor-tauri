@@ -9,16 +9,16 @@
 
 ## 下載（Windows x64）
 
-目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.10`，由 GitHub Actions `windows-latest` MSVC 編譯）：
+目前桌面版僅提供 **Windows x64**，前往 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)** 下載（目前為 `v0.1.11`，由 GitHub Actions `windows-latest` MSVC 編譯）：
 
-- **`_0.1.10_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.10_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
+- **`_0.1.11_x64-setup.exe`**（標籤：`災難公關卡包編輯器_0.1.11_x64-setup.exe`，約 1.9 MB）：Windows NSIS 安裝程式
 - **`disasterpr-editor-tauri.exe`**（約 4.75 MB）：單檔免安裝版（MSVC 靜態連結 `WebView2LoaderStatic.lib`）
 
 > **環境與限制**
 > - 目標電腦需具備 **Microsoft Edge WebView2 Runtime**。
 > - 本儲存庫目前透過 GitHub Actions [`.github/workflows/build.yml`](.github/workflows/build.yml) 以 **`windows-latest` 原生 MSVC** 編譯（由 `webview2-com-sys` 預設靜態連結 `WebView2LoaderStatic.lib`，無需另外附帶或釋放 `WebView2Loader.dll`）。
 > - 已發布的 `v0.1.0` 為先前使用 Linux `x86_64-pc-windows-gnu`（`mingw-w64` + `nsis`）交叉編譯的版本；未進行 Windows 程式碼簽章，首次執行可能出現 SmartScreen 警告。
-> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.10` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
+> - **實機測試狀態**：`windows-latest`（MSVC）`v0.1.11` GitHub Actions 建置與發布均已通過，GitHub Pages 網頁版已驗證可正常開啟；桌面版仍尚未在 Windows 實機逐項測試所有功能。
 
 ## 與原版（Electron）的差異
 
@@ -55,7 +55,7 @@
 - **路徑掃描範圍（僅限目前 `src-tauri/src/` 實作）**：
   - 設定檔（`gamepaths.rs`）：Windows 掃描 `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json`；macOS 掃描原生路徑與 CrossOver Bottles；Linux 僅掃描 `$XDG_CONFIG_HOME/unity3d/TamaniDamani/DisasterPRPlus/settings.json`（不含 Proton／Wine）。
   - Steam 工作坊（`workshop.rs`）：Windows 透過 `reg query`（加上 `CREATE_NO_WINDOW`）及預設 Steam 路徑讀取 `libraryfolders.vdf`；非 Windows 僅檢查 `~/.local/share/Steam`、`~/.steam/steam`、`~/Library/Application Support/Steam`（不含 `dosdevices` 對應、Flatpak 或 Snap 路徑）。
-- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.10`）。
+- **檢查更新（`lib.rs`）**：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷是否有新版本（`version` 目前為 `0.1.11`）。
 
 ## 自行建置
 
