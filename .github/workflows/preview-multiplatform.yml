@@ -261,7 +261,7 @@ jobs:
           export CARGO_PROFILE_RELEASE_STRIP=false
           cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features custom-protocol
 
-      - name: Stage prebuilt staticlib & regenerate Xcode project
+      - name: Stage prebuilt staticlib & patch Xcode project
         shell: bash
         run: |
           LIB_SRC="src-tauri/target/aarch64-apple-ios/release/libdisasterpr_editor_lib.a"
@@ -271,47 +271,34 @@ jobs:
 
           mkdir -p \
             src-tauri/gen/apple/Externals/arm64/release \
-            src-tauri/gen/apple/Externals/arm64/debug \
-            src-tauri/gen/apple/Externals/arm64/Release \
-            src-tauri/gen/apple/Externals/arm64/Debug
+            src-tauri/gen/apple/Externals/arm64/debug
           cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/release/libapp.a
           cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/debug/libapp.a
-          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/Release/libapp.a
-          cp "$LIB_SRC" src-tauri/gen/apple/Externals/arm64/Debug/libapp.a
 
           node <<'EOF'
           const fs = require('fs');
           const path = require('path');
-          const ymlPath = 'src-tauri/gen/apple/project.yml';
-          let yml = fs.readFileSync(ymlPath, 'utf8');
-          const orig = yml;
-          // Replace Tauri xcode-script build phase so Xcode links prebuilt libapp.a directly
-          yml = yml.replace(/^(\s*script:\s*).*xcode-script.*$/gm, '$1echo "Using prebuilt libapp.a"');
-          yml = yml.replace(/^([ \t]*).*xcode-script.*$/gm, '$1echo "Using prebuilt libapp.a"');
-          if (yml !== orig) {
-            console.log('Patched xcode-script phase in project.yml');
-            fs.writeFileSync(ymlPath, yml, 'utf8');
-          } else {
-            console.log('No inline xcode-script match found; showing script lines:');
-            for (const line of yml.split(/\r?\n/)) {
-              if (/script|xcode|Externals|assets/i.test(line)) console.log('  ' + line);
-            }
+          const appleDir = 'src-tauri/gen/apple';
+          const projDir = fs.readdirSync(appleDir).find((n) => n.endsWith('.xcodeproj'));
+          if (!projDir) throw new Error('No .xcodeproj found in ' + appleDir);
+          const pbxPath = path.join(appleDir, projDir, 'project.pbxproj');
+          let pbx = fs.readFileSync(pbxPath, 'utf8');
+          const next = pbx.replace(
+            /shellScript\s*=\s*"(?:\\.|[^"\\])*xcode-script(?:\\.|[^"\\])*";/g,
+            'shellScript = "echo \\"Using prebuilt libapp.a\\"";'
+          );
+          if (next === pbx || /xcode-script/.test(next)) {
+            throw new Error('Failed to neutralize xcode-script in ' + pbxPath);
           }
-          const extMatches = [...yml.matchAll(/Externals\/[^\s"'`)]+\.a/g)].map((m) => m[0]);
-          for (const rel of new Set(extMatches)) {
-            const dst = path.join('src-tauri/gen/apple', rel);
-            fs.mkdirSync(path.dirname(dst), { recursive: true });
-            fs.copyFileSync('src-tauri/target/aarch64-apple-ios/release/libdisasterpr_editor_lib.a', dst);
-            console.log('Staged staticlib to', dst);
-          }
-          const assetsDir = 'src-tauri/gen/apple/assets';
+          fs.writeFileSync(pbxPath, next, 'utf8');
+          console.log('Patched PBXShellScriptBuildPhase in', pbxPath);
+
+          const assetsDir = path.join(appleDir, 'assets');
           if (fs.existsSync(assetsDir) && fs.readdirSync(assetsDir).length === 0) {
             fs.cpSync('dist-web', assetsDir, { recursive: true });
             console.log('Copied dist-web/ to', assetsDir);
           }
           EOF
-
-          xcodegen generate --spec src-tauri/gen/apple/project.yml --project src-tauri/gen/apple
 
       - name: Build unsigned iOS app & package IPA
         shell: bash
