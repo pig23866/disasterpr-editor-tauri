@@ -93,7 +93,7 @@ import {
   pageContentKey,
   packToPage,
 } from './settings.js';
-import { workshopInfo, workshopToPack } from './workshop.js';
+import { looksLikeWorkshopPack, workshopInfo, workshopToPack } from './workshop.js';
 import {
   measureStorageUsage,
   createRoundState,
@@ -2141,6 +2141,21 @@ function formatImportSuccessToast(report) {
   return parts.length ? `匯入成功！新增 ${parts.join('、')}` : '匯入完成，沒有新增任何項目';
 }
 
+/** 解析卡包 JSON 文字；若為 Steam 工作坊 pack.json 格式則自動轉換 */
+function parsePackInput(text) {
+  const trimmed = String(text ?? '').replace(/^\uFEFF/, '').trim();
+  if (trimmed) {
+    try {
+      const data = JSON.parse(trimmed);
+      if (looksLikeWorkshopPack(data)) {
+        const res = workshopToPack(data);
+        return { ...res, inputStyle: InputStyle.RAW, repaired: false };
+      }
+    } catch { /* 交給 parsePack 處理錯誤或自動修復 */ }
+  }
+  return parsePack(text);
+}
+
 function confirmImport() {
   const text = $('import-text').value;
   if (isSettingsText(text)) {
@@ -2150,7 +2165,7 @@ function confirmImport() {
   }
   let result;
   try {
-    result = parsePack(text);
+    result = parsePackInput(text);
   } catch (err) {
     showError($('import-error'), err instanceof CardPackError ? err.message : `匯入失敗：${err.message}`);
     return;
@@ -2202,7 +2217,7 @@ async function importFiles(files) {
           loadSettingsText(text, file.name);
           continue;
         }
-        const parsed = parsePack(text).pack;
+        const parsed = parsePackInput(text).pack;
         if (isImagePack(parsed) !== isImagePack(state.pack)) {
           failed.push(`${file.name}：模式不符（${isImagePack(parsed) ? '圖片' : '一般'}模式無法併入${isImagePack(state.pack) ? '圖片' : '一般'}模式卡包）`);
           continue;
@@ -2242,7 +2257,7 @@ async function importFiles(files) {
         loadSettingsText(text, file.name);
         continue;
       }
-      const result = parsePack(text);
+      const result = parsePackInput(text);
       ok.push(addImported(result, file.name));
       extra.push(...result.notices.map((n) => `${file.name}：${n}`));
     } catch (err) {
@@ -3433,12 +3448,26 @@ function openWorkshop() {
   if (!workshop) workshopLoad(() => desktop.findWorkshop());
 }
 
-/** 我的卡包中從這個工作坊卡包複製來的卡包（依來源記錄），或內容相同（名稱、題目、答案皆相同）的卡包 */
+/** 產生圖片卡包的內容比對鍵（避免所有圖片卡包在 pageContentKey 上碰撞） */
+function imagePackContentKey(pack) {
+  return JSON.stringify({
+    mode: PACK_MODE.IMAGE,
+    label: pack.label ?? '',
+    imageQuestions: (pack.imageQuestions ?? []).map(imageQuestionKey),
+    imageAnswers: (pack.imageAnswers ?? []).map(imageAnswerKey),
+  });
+}
+
+/** 我的卡包中從這個工作坊卡包複製來的卡包（依來源記錄），或內容相同的卡包 */
 function findWorkshopCopy(item, pack) {
   const byOrigin = state.library.entries.find((e) => e.origin?.type === OriginType.WORKSHOP && e.origin.ref === item.fileId);
   if (byOrigin) return byOrigin;
+  if (isImagePack(pack)) {
+    const key = imagePackContentKey(pack);
+    return state.library.entries.find((e) => isImagePack(e.pack) && imagePackContentKey(e.pack) === key) ?? null;
+  }
   const key = pageContentKey(packToPage(pack));
-  return state.library.entries.find((e) => pageContentKey(packToPage(e.pack)) === key) ?? null;
+  return state.library.entries.find((e) => !isImagePack(e.pack) && pageContentKey(packToPage(e.pack)) === key) ?? null;
 }
 
 function workshopStatusText() {
@@ -3464,6 +3493,7 @@ function workshopStatusText() {
 function workshopItemNode(item) {
   const { info } = item;
   const title = el('p', { class: 'workshop-title' }, info.title || '（未命名）');
+  title.append(el('span', { class: 'tag', textContent: info.isImage ? '圖片' : '一般' }));
   const status = state.settings ? communityStatus(state.settings.doc, item.fileId) : null;
   if (status) {
     title.append(el('span', { class: `tag${status.enabled ? ' on' : ''}`, textContent: status.enabled ? '已啟用' : '未啟用' }));
@@ -3479,8 +3509,14 @@ function workshopItemNode(item) {
     }
   }
 
-  const parts = [`${info.questions} 題・${info.answers} 答`];
-  if (info.imageQuestions || info.imageAnswers) parts.push(`圖片 ${info.imageQuestions} 題・${info.imageAnswers} 答（無法編輯）`);
+  const parts = [];
+  if (info.isImage) {
+    parts.push(`${info.imageQuestions} 情・${info.imageAnswers} 圖`);
+    if (info.questions || info.answers) parts.push(`一般 ${info.questions} 題・${info.answers} 答`);
+  } else {
+    parts.push(`${info.questions} 題・${info.answers} 答`);
+    if (info.imageQuestions || info.imageAnswers) parts.push(`圖片 ${info.imageQuestions} 情・${info.imageAnswers} 圖`);
+  }
   if (item.fileId) parts.push(`ID ${item.fileId}`);
   if (item.mtimeMs) parts.push(`更新於 ${formatTime(item.mtimeMs)}`);
   const meta = el('p', { class: 'workshop-meta' }, parts.join('・'));
@@ -3553,11 +3589,17 @@ function workshopPageUrl(fileId) {
 /** 等待確認的工作坊卡包複製 */
 let pendingWorkshopCopy = null;
 
+function formatPackModeCounts(pack) {
+  return isImagePack(pack)
+    ? `圖片模式：${pack.imageQuestions?.length ?? 0} 張情境卡、${pack.imageAnswers?.length ?? 0} 張圖片卡`
+    : `一般模式：${pack.questions?.length ?? 0} 個題目、${pack.answers?.length ?? 0} 個答案`;
+}
+
 function openWorkshopCopy(item, result) {
   pendingWorkshopCopy = { item, result };
   const { pack } = result;
   $('workshop-copy-summary').textContent =
-    `將工作坊卡包「${item.info.title || '未命名'}」（${pack.questions.length} 個題目、${pack.answers.length} 個答案）複製到我的卡包。`;
+    `將工作坊卡包「${item.info.title || '未命名'}」（${formatPackModeCounts(pack)}）複製到我的卡包。`;
   const link = $('workshop-copy-link');
   const url = workshopPageUrl(item.fileId);
   link.parentElement.hidden = !url;
@@ -3575,14 +3617,19 @@ function confirmWorkshopCopy() {
   change(`複製工作坊卡包「${item.info.title || '未命名'}」`);
   dropPristinePlaceholder();
   const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
-  addPack(state.library, result.pack, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
+  const packsToAdd = splitHybridPack(result.pack);
+  const lines = [];
+  for (const p of packsToAdd) {
+    addPack(state.library, p, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
+    lines.push(`已將工作坊卡包「${packDisplayName(p)}」複製到我的卡包（${formatPackModeCounts(p)}）。修改這份副本不會影響工作坊中的原卡包。`);
+  }
+  if (packsToAdd.length > 1) {
+    lines.push('原工作坊卡包同時含有文字與圖片內容，已自動拆分為兩個獨立卡包。');
+  }
+  if (result.notices?.length) lines.push(...result.notices);
   resetFilters();
   renderAll();
   saveNow();
-  const lines = [`已將工作坊卡包「${packDisplayName(result.pack)}」複製到我的卡包：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案。修改這份副本不會影響工作坊中的原卡包。`];
-  if (result.pack.imageAnswers.length || result.pack.imageQuestions.length) {
-    lines.push('此卡包含有圖片內容，目前無法編輯，匯出時會原樣保留。');
-  }
   notice(lines);
 }
 

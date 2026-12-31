@@ -440,6 +440,7 @@ export function fromJSON(data) {
   if (!Array.isArray(rawImageAnswers)) {
     throw new CardPackError(`imageAnswers 必須是陣列，收到的是${typeName(rawImageAnswers)}`);
   }
+  let mappedPublicUrlCount = 0;
   pack.imageAnswers = rawImageAnswers.map((item, i) => {
     if (typeof item === 'string') {
       return createImageAnswer(item);
@@ -447,11 +448,18 @@ export function fromJSON(data) {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
       throw new CardPackError(`第 ${i + 1} 個圖片答案必須是物件，收到的是${typeName(item)}`);
     }
-    if (typeof item.url !== 'string') {
-      throw new CardPackError(`第 ${i + 1} 個圖片答案缺少 url 字串欄位`);
+    const resolvedUrl = resolveImageAnswerUrl(item);
+    if (resolvedUrl === null) {
+      throw new CardPackError(`第 ${i + 1} 個圖片答案缺少 url 或 publicUrl 字串欄位`);
     }
-    return { ...structuredClone(item), ...createImageAnswer(item.url, item.width, item.height) };
+    if (!(typeof item.url === 'string' && item.url.trim()) && typeof item.publicUrl === 'string' && item.publicUrl.trim()) {
+      mappedPublicUrlCount++;
+    }
+    return { ...structuredClone(item), ...createImageAnswer(resolvedUrl, item.width, item.height) };
   });
+  if (mappedPublicUrlCount > 0) {
+    notices.push(`偵測到 ${mappedPublicUrlCount} 張圖片使用 publicUrl 欄位，已對應為編輯器使用的 url 欄位（原欄位會保留）`);
+  }
 
   const rawImageQuestions = data.imageQuestions ?? [];
   if (!Array.isArray(rawImageQuestions)) {
@@ -632,6 +640,15 @@ export function createImageAnswer(url = '', width = 500, height = 500) {
     width: num(width),
     height: num(height),
   };
+}
+
+/** 從圖片答案物件取得圖片網址（優先 url，兼容工作坊的 publicUrl） */
+function resolveImageAnswerUrl(item) {
+  if (typeof item?.url === 'string' && item.url.trim()) return item.url;
+  if (typeof item?.publicUrl === 'string' && item.publicUrl.trim()) return item.publicUrl;
+  if (typeof item?.url === 'string') return item.url;
+  if (typeof item?.publicUrl === 'string') return item.publicUrl;
+  return null;
 }
 
 /** 圖片答案的比對鍵：忽略前後空白 */
@@ -1374,11 +1391,14 @@ export function importItemsWithReport(target, sources) {
     }
     if (targetIsImage && Array.isArray(src.imageAnswers)) {
       for (const rawIA of src.imageAnswers) {
-        const card = typeof rawIA === 'string'
-          ? createImageAnswer(rawIA.trim())
-          : (rawIA && typeof rawIA === 'object' && typeof rawIA.url === 'string'
-              ? createImageAnswer(rawIA.url.trim(), rawIA.width, rawIA.height)
-              : null);
+        const resolvedUrl = typeof rawIA === 'string'
+          ? rawIA
+          : (rawIA && typeof rawIA === 'object' ? resolveImageAnswerUrl(rawIA) : null);
+        const card = resolvedUrl !== null
+          ? (typeof rawIA === 'string'
+              ? createImageAnswer(resolvedUrl.trim())
+              : { ...structuredClone(rawIA), ...createImageAnswer(resolvedUrl.trim(), rawIA.width, rawIA.height) })
+          : null;
         if (!card || validateImageAnswer(card).length > 0) continue;
         const key = imageAnswerKey(card);
         if (seenIA.has(key)) {
