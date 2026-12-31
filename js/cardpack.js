@@ -38,6 +38,54 @@ export const InputStyle = Object.freeze({
 
 export const DEFAULT_MODE = 'general';
 
+export const PACK_MODE = Object.freeze({
+  /** 一般文字卡包（題目 + 答案） */
+  GENERAL: 'general',
+  /** 圖片卡包（情境 + 圖片） */
+  IMAGE: 'image',
+});
+
+/** 判斷卡包是否為圖片模式 */
+export function isImagePack(pack) {
+  return pack?.mode === PACK_MODE.IMAGE;
+}
+
+/** 正規化卡包模式（僅允許 'general' 與 'image'） */
+export function normalizePackMode(mode) {
+  return mode === PACK_MODE.IMAGE ? PACK_MODE.IMAGE : PACK_MODE.GENERAL;
+}
+
+/**
+ * 若一個卡包同時含有文字與圖片內容，拆分成一般模式與圖片模式兩個獨立卡包。
+ * 若只有單一類型則回傳包含原卡包的單一陣列。
+ * @param {object} pack
+ * @returns {object[]}
+ */
+export function splitHybridPack(pack) {
+  const hasText = (pack.answers?.length ?? 0) > 0 || (pack.questions?.length ?? 0) > 0;
+  const hasImage = (pack.imageAnswers?.length ?? 0) > 0 || (pack.imageQuestions?.length ?? 0) > 0;
+  if (!(hasText && hasImage)) {
+    const mode = hasImage ? PACK_MODE.IMAGE : normalizePackMode(pack.mode);
+    return [{ ...structuredClone(pack), mode }];
+  }
+  const baseLabel = (pack.label ?? '').trim() || '未命名卡包';
+  const textPack = {
+    ...structuredClone(pack),
+    mode: PACK_MODE.GENERAL,
+    label: baseLabel,
+    imageAnswers: [],
+    imageQuestions: [],
+  };
+  const imgPack = {
+    ...structuredClone(pack),
+    mode: PACK_MODE.IMAGE,
+    label: `${baseLabel}（圖片）`,
+    answers: [],
+    questions: [],
+  };
+  return [textPack, imgPack];
+}
+
 /** 卡包已知欄位，輸出時依此順序排列（與遊戲匯出一致），其他未知欄位會保留並接在後面 */
 export const PACK_KEYS = Object.freeze([
   'mode',
@@ -416,6 +464,16 @@ export function fromJSON(data) {
     return q;
   });
 
+  // 自動校正模式：若沒有文字內容卻有圖片內容，視為圖片模式（mode: "image"）
+  const hasText = pack.answers.length > 0 || pack.questions.length > 0;
+  const hasImage = pack.imageAnswers.length > 0 || pack.imageQuestions.length > 0;
+  if (hasImage && !hasText && pack.mode !== PACK_MODE.IMAGE) {
+    pack.mode = PACK_MODE.IMAGE;
+    notices.push('偵測到僅含情境卡／圖片卡，已自動將模式設為「圖片模式 (image)」');
+  } else if (hasText && hasImage) {
+    notices.push('此檔案同時含有文字與圖片內容；一般模式與圖片模式必須分開，建議分開管理或重新匯入時自動拆分。');
+  }
+
   // 保留未知欄位
   const unknownKeys = Object.keys(data).filter((k) => !PACK_KEYS.includes(k));
   for (const k of unknownKeys) pack[k] = structuredClone(data[k]);
@@ -622,20 +680,21 @@ export function validatePack(pack) {
     add(Severity.ERROR, 'pack', null, 'label', '卡包名稱不能是空的或只有空格');
   }
 
+  const imageMode = isImagePack(pack);
   const hasText = (pack.answers?.length ?? 0) > 0 || (pack.questions?.length ?? 0) > 0;
   const hasImage = (pack.imageAnswers?.length ?? 0) > 0 || (pack.imageQuestions?.length ?? 0) > 0;
 
-  if (!hasText && !hasImage) {
-    add(Severity.WARNING, 'pack', null, 'answers', '卡包沒有任何答案');
-    add(Severity.WARNING, 'pack', null, 'questions', '卡包沒有任何題目');
-  } else {
+  if (imageMode) {
+    if (!(pack.imageAnswers?.length)) add(Severity.WARNING, 'pack', null, 'imageAnswers', '圖片模式卡包沒有任何圖片卡');
+    if (!(pack.imageQuestions?.length)) add(Severity.WARNING, 'pack', null, 'imageQuestions', '圖片模式卡包沒有任何情境卡');
     if (hasText) {
-      if (!pack.answers.length) add(Severity.WARNING, 'pack', null, 'answers', '文字卡包沒有任何答案');
-      if (!pack.questions.length) add(Severity.WARNING, 'pack', null, 'questions', '文字卡包沒有任何題目');
+      add(Severity.ERROR, 'pack', null, 'mode', '圖片模式卡包不能包含文字題目或答案（必須與一般模式分開）');
     }
+  } else {
+    if (!(pack.answers?.length)) add(Severity.WARNING, 'pack', null, 'answers', '一般模式卡包沒有任何答案');
+    if (!(pack.questions?.length)) add(Severity.WARNING, 'pack', null, 'questions', '一般模式卡包沒有任何題目');
     if (hasImage) {
-      if (!(pack.imageAnswers?.length)) add(Severity.WARNING, 'pack', null, 'imageAnswers', '圖片卡包沒有任何圖片卡');
-      if (!(pack.imageQuestions?.length)) add(Severity.WARNING, 'pack', null, 'imageQuestions', '圖片卡包沒有任何情境卡');
+      add(Severity.ERROR, 'pack', null, 'mode', '一般模式卡包不能包含情境卡或圖片卡（必須與圖片模式分開）');
     }
   }
 
@@ -743,43 +802,97 @@ export function dedupe(items, keyOf, seen = new Set()) {
  */
 export function mergePacks(packs, options = {}) {
   if (!packs.length) throw new CardPackError('至少需要選擇一個卡包');
+  const modes = new Set(packs.map((p) => normalizePackMode(p.mode)));
+  if (modes.size > 1) {
+    throw new CardPackError('一般模式卡包與圖片模式卡包不能合併在一起，請分開合併');
+  }
+  const mode = normalizePackMode(packs[0].mode);
   const pack = createPack({
     label: options.label ?? packs.map((p) => p.label.trim()).filter(Boolean).join('＋'),
-    mode: packs[0].mode,
+    mode,
     createdAt: options.createdAt,
   });
   const all = (key) => packs.flatMap((p) => p[key] ?? []);
 
+  if (mode === PACK_MODE.IMAGE) {
+    const imageAnswers = dedupe(all('imageAnswers'), imageAnswerKey);
+    const imageQuestions = dedupe(all('imageQuestions'), imageQuestionKey);
+    pack.imageAnswers = structuredClone(imageAnswers.items);
+    pack.imageQuestions = [...imageQuestions.items];
+    return {
+      pack,
+      stats: {
+        mode,
+        answers: 0,
+        questions: 0,
+        imageAnswers: pack.imageAnswers.length,
+        imageQuestions: pack.imageQuestions.length,
+        duplicateAnswers: 0,
+        duplicateQuestions: 0,
+        duplicateImageAnswers: imageAnswers.duplicates,
+        duplicateImageQuestions: imageQuestions.duplicates,
+        duplicateImages: imageAnswers.duplicates + imageQuestions.duplicates,
+      },
+    };
+  }
+
   const answers = dedupe(all('answers'), answerKey);
   const questions = dedupe(all('questions'), questionKey);
-  const imageAnswers = dedupe(all('imageAnswers'), imageKey);
-  const imageQuestions = dedupe(all('imageQuestions'), imageKey);
 
   pack.answers = [...answers.items];
   pack.questions = questions.items.map((q) => structuredClone(q));
-  pack.imageAnswers = structuredClone(imageAnswers.items);
-  pack.imageQuestions = structuredClone(imageQuestions.items);
 
   return {
     pack,
     stats: {
+      mode,
       answers: pack.answers.length,
       questions: pack.questions.length,
+      imageAnswers: 0,
+      imageQuestions: 0,
       duplicateAnswers: answers.duplicates,
       duplicateQuestions: questions.duplicates,
-      duplicateImages: imageAnswers.duplicates + imageQuestions.duplicates,
+      duplicateImageAnswers: 0,
+      duplicateImageQuestions: 0,
+      duplicateImages: 0,
     },
   };
 }
 
 /**
- * 將答案與題目加入目標卡包（會修改 target）。預設略過目標卡包中已存在或重複的項目。
+ * 將答案／題目（一般模式）或情境／圖片（圖片模式）加入目標卡包（會修改 target）。
  * @param {object} target
- * @param {{answers?: string[], questions?: object[]}} items
+ * @param {{answers?: string[], questions?: object[], imageAnswers?: object[], imageQuestions?: string[]}} items
  * @param {{skipDuplicates?: boolean}} [options]
- * @returns {{answers: number, questions: number, skippedAnswers: number, skippedQuestions: number}}
  */
-export function addItemsToPack(target, { answers = [], questions = [] } = {}, { skipDuplicates = true } = {}) {
+export function addItemsToPack(target, { answers = [], questions = [], imageAnswers = [], imageQuestions = [] } = {}, { skipDuplicates = true } = {}) {
+  if (isImagePack(target)) {
+    if (!Array.isArray(target.imageAnswers)) target.imageAnswers = [];
+    if (!Array.isArray(target.imageQuestions)) target.imageQuestions = [];
+    let newIA = imageAnswers;
+    let newIQ = imageQuestions;
+    let skippedIA = 0;
+    let skippedIQ = 0;
+    if (skipDuplicates) {
+      const ia = dedupe(imageAnswers, imageAnswerKey, new Set(target.imageAnswers.map(imageAnswerKey)));
+      const iq = dedupe(imageQuestions, imageQuestionKey, new Set(target.imageQuestions.map(imageQuestionKey)));
+      ({ items: newIA, duplicates: skippedIA } = ia);
+      ({ items: newIQ, duplicates: skippedIQ } = iq);
+    }
+    target.imageAnswers.push(...newIA.map((c) => structuredClone(c)));
+    target.imageQuestions.push(...newIQ);
+    return {
+      answers: 0,
+      questions: 0,
+      imageAnswers: newIA.length,
+      imageQuestions: newIQ.length,
+      skippedAnswers: 0,
+      skippedQuestions: 0,
+      skippedImageAnswers: skippedIA,
+      skippedImageQuestions: skippedIQ,
+    };
+  }
+
   let newAnswers = answers;
   let newQuestions = questions;
   let skippedAnswers = 0;
@@ -795,8 +908,12 @@ export function addItemsToPack(target, { answers = [], questions = [] } = {}, { 
   return {
     answers: newAnswers.length,
     questions: newQuestions.length,
+    imageAnswers: 0,
+    imageQuestions: 0,
     skippedAnswers,
     skippedQuestions,
+    skippedImageAnswers: 0,
+    skippedImageQuestions: 0,
   };
 }
 
@@ -942,18 +1059,20 @@ export function diffPacks(a, b, options = {}) {
     .map((field) => ({ field, a: a[field], b: b[field] }));
   const questions = diffItems(a.questions ?? [], b.questions ?? [], questionKey, options);
   const answers = diffItems(a.answers ?? [], b.answers ?? [], answerKey, options);
-  const images = { added: 0, removed: 0 };
-  for (const key of ['imageAnswers', 'imageQuestions']) {
-    const d = diffItems(a[key] ?? [], b[key] ?? [], imageKey, { ignoreOrder: true });
-    images.added += d.added;
-    images.removed += d.removed;
-  }
+  const imageQuestions = diffItems(a.imageQuestions ?? [], b.imageQuestions ?? [], imageQuestionKey, options);
+  const imageAnswers = diffItems(a.imageAnswers ?? [], b.imageAnswers ?? [], imageAnswerKey, options);
+  const images = {
+    added: imageQuestions.added + imageAnswers.added,
+    removed: imageQuestions.removed + imageAnswers.removed,
+  };
   const changed = (d) => d.added + d.removed > 0;
   return {
-    identical: !fields.length && !changed(questions) && !changed(answers) && !images.added && !images.removed,
+    identical: !fields.length && !changed(questions) && !changed(answers) && !changed(imageQuestions) && !changed(imageAnswers),
     fields,
     questions,
     answers,
+    imageQuestions,
+    imageAnswers,
     images,
   };
 }
@@ -1015,8 +1134,13 @@ export function formatDiff(diff, { labelA = 'A', labelB = 'B', context = 3, igno
   for (const f of diff.fields) {
     lines.push(`# ${DIFF_FIELD_LABELS[f.field] ?? f.field}`, `-${f.a ?? ''}`, `+${f.b ?? ''}`);
   }
-  for (const [title, d, toText] of [['題目', diff.questions, questionToText], ['答案', diff.answers, String]]) {
-    if (!d.added && !d.removed) continue;
+  for (const [title, d, toText] of [
+    ['題目', diff.questions, questionToText],
+    ['答案', diff.answers, String],
+    ['情境卡', diff.imageQuestions, String],
+    ['圖片卡', diff.imageAnswers, (c) => String(c?.url ?? c)],
+  ]) {
+    if (!d || (!d.added && !d.removed)) continue;
     lines.push(`# ${title}（-${d.removed} +${d.added}）`);
     const line = (o) => DIFF_PREFIX[o.op] + toText(o.item);
     if (ignoreOrder) {
@@ -1026,9 +1150,6 @@ export function formatDiff(diff, { labelA = 'A', labelB = 'B', context = 3, igno
     for (const h of diffHunks(d.ops, context)) {
       lines.push(`@@ -${h.startA},${h.countA} +${h.startB},${h.countB} @@`, ...h.ops.map(line));
     }
-  }
-  if (diff.images.added || diff.images.removed) {
-    lines.push(`# 圖片項目（-${diff.images.removed} +${diff.images.added}）`);
   }
   return lines.join('\n');
 }
@@ -1214,9 +1335,10 @@ export function importItemsWithReport(target, sources) {
   const duplicateImageAnswers = [];
   const duplicateImageQuestions = [];
 
+  const targetIsImage = isImagePack(target);
   for (const src of list) {
     if (!src || typeof src !== 'object') continue;
-    if (Array.isArray(src.answers)) {
+    if (!targetIsImage && Array.isArray(src.answers)) {
       for (const rawA of src.answers) {
         if (typeof rawA !== 'string') continue;
         const trimmed = rawA.trim();
@@ -1231,7 +1353,7 @@ export function importItemsWithReport(target, sources) {
         }
       }
     }
-    if (Array.isArray(src.questions)) {
+    if (!targetIsImage && Array.isArray(src.questions)) {
       for (const rawQ of src.questions) {
         if (!rawQ || typeof rawQ !== 'object' || Array.isArray(rawQ)) continue;
         const q = createQuestion(
@@ -1250,7 +1372,7 @@ export function importItemsWithReport(target, sources) {
         }
       }
     }
-    if (Array.isArray(src.imageAnswers)) {
+    if (targetIsImage && Array.isArray(src.imageAnswers)) {
       for (const rawIA of src.imageAnswers) {
         const card = typeof rawIA === 'string'
           ? createImageAnswer(rawIA.trim())
@@ -1268,7 +1390,7 @@ export function importItemsWithReport(target, sources) {
         }
       }
     }
-    if (Array.isArray(src.imageQuestions)) {
+    if (targetIsImage && Array.isArray(src.imageQuestions)) {
       for (const rawIQ of src.imageQuestions) {
         if (typeof rawIQ !== 'string') continue;
         const trimmed = rawIQ.trim();
@@ -1311,35 +1433,35 @@ export function splitPack(pack, {
 } = {}) {
   const safeMaxA = Math.max(1, Math.floor(maxAnswers));
   const safeMaxQ = Math.max(1, Math.floor(maxQuestions));
-  const answers = pack.answers ?? [];
-  const questions = pack.questions ?? [];
-  const imageAnswers = pack.imageAnswers ?? [];
-  const imageQuestions = pack.imageQuestions ?? [];
-  const count = Math.max(
-    Math.ceil(answers.length / safeMaxA),
-    Math.ceil(questions.length / safeMaxQ),
-    Math.ceil(imageAnswers.length / safeMaxA),
-    Math.ceil(imageQuestions.length / safeMaxQ),
-    1,
-  );
+  const imageMode = isImagePack(pack);
+  const mode = imageMode ? PACK_MODE.IMAGE : PACK_MODE.GENERAL;
+  const answers = imageMode ? [] : (pack.answers ?? []);
+  const questions = imageMode ? [] : (pack.questions ?? []);
+  const imageAnswers = imageMode ? (pack.imageAnswers ?? []) : [];
+  const imageQuestions = imageMode ? (pack.imageQuestions ?? []) : [];
+  const count = imageMode
+    ? Math.max(Math.ceil(imageAnswers.length / safeMaxA), Math.ceil(imageQuestions.length / safeMaxQ), 1)
+    : Math.max(Math.ceil(answers.length / safeMaxA), Math.ceil(questions.length / safeMaxQ), 1);
   const base = (baseLabel ?? pack.label ?? '').trim() || '卡包';
   const chunks = [];
   for (let i = 0; i < count; i++) {
     const partNumber = String(i + 1).padStart(2, '0');
     const label = count === 1 && !numberSingle ? base : `${base}_${partNumber}`;
     const chunkPack = createPack({
-      mode: pack.mode ?? DEFAULT_MODE,
+      mode,
       label,
       createdAt: pack.createdAt ?? nowTimestamp(),
     });
-    chunkPack.answers = answers.slice(i * safeMaxA, (i + 1) * safeMaxA);
-    chunkPack.questions = questions
-      .slice(i * safeMaxQ, (i + 1) * safeMaxQ)
-      .map((q) => structuredClone(q));
-    chunkPack.imageAnswers = imageAnswers
-      .slice(i * safeMaxA, (i + 1) * safeMaxA)
-      .map((card) => structuredClone(card));
-    chunkPack.imageQuestions = imageQuestions.slice(i * safeMaxQ, (i + 1) * safeMaxQ);
+    chunkPack.answers = imageMode ? [] : answers.slice(i * safeMaxA, (i + 1) * safeMaxA);
+    chunkPack.questions = imageMode
+      ? []
+      : questions.slice(i * safeMaxQ, (i + 1) * safeMaxQ).map((q) => structuredClone(q));
+    chunkPack.imageAnswers = imageMode
+      ? imageAnswers.slice(i * safeMaxA, (i + 1) * safeMaxA).map((card) => structuredClone(card))
+      : [];
+    chunkPack.imageQuestions = imageMode
+      ? imageQuestions.slice(i * safeMaxQ, (i + 1) * safeMaxQ)
+      : [];
     chunks.push({ index: i, partNumber, label, pack: chunkPack });
   }
   return chunks;
@@ -1362,16 +1484,15 @@ function escapeHtml(str) {
 export function packToHtmlPreview(pack) {
   const title = (pack.label ?? '').trim() || '未命名卡包';
   const escapedTitle = escapeHtml(title);
-  const questions = pack.questions ?? [];
-  const answers = pack.answers ?? [];
-  const imageQuestions = pack.imageQuestions ?? [];
-  const imageAnswers = pack.imageAnswers ?? [];
+  const imageMode = isImagePack(pack);
+  const questions = imageMode ? [] : (pack.questions ?? []);
+  const answers = imageMode ? [] : (pack.answers ?? []);
+  const imageQuestions = imageMode ? (pack.imageQuestions ?? []) : [];
+  const imageAnswers = imageMode ? (pack.imageAnswers ?? []) : [];
 
-  const statsParts = [];
-  if (questions.length || (!imageQuestions.length && !imageAnswers.length)) statsParts.push(`題目卡 ${questions.length} 張`);
-  if (answers.length || (!imageQuestions.length && !imageAnswers.length)) statsParts.push(`答案卡 ${answers.length} 張`);
-  if (imageQuestions.length) statsParts.push(`情境卡 ${imageQuestions.length} 張`);
-  if (imageAnswers.length) statsParts.push(`圖片卡 ${imageAnswers.length} 張`);
+  const statsParts = imageMode
+    ? [`圖片模式`, `情境卡 ${imageQuestions.length} 張`, `圖片卡 ${imageAnswers.length} 張`]
+    : [`一般模式`, `題目卡 ${questions.length} 張`, `答案卡 ${answers.length} 張`];
 
   const questionCards = questions.map((q, idx) => {
     const segA = escapeHtml(q.segmentA);
@@ -1409,7 +1530,7 @@ export function packToHtmlPreview(pack) {
 
   const sections = [];
   const filterPairs = [];
-  if (questions.length || (!imageQuestions.length && !imageAnswers.length)) {
+  if (!imageMode) {
     sections.push(`  <section class="section">
     <h2 class="section-title"><span>題目卡</span><small id="q-count">${questions.length} 張</small></h2>
     <div class="grid" id="q-grid">
@@ -1417,8 +1538,6 @@ ${questionCards}
     </div>
   </section>`);
     filterPairs.push("['q-grid', 'q-count']");
-  }
-  if (answers.length || (!imageQuestions.length && !imageAnswers.length)) {
     sections.push(`  <section class="section">
     <h2 class="section-title"><span>答案卡</span><small id="a-count">${answers.length} 張</small></h2>
     <div class="grid" id="a-grid">
@@ -1426,8 +1545,7 @@ ${answerCards}
     </div>
   </section>`);
     filterPairs.push("['a-grid', 'a-count']");
-  }
-  if (imageQuestions.length) {
+  } else {
     sections.push(`  <section class="section">
     <h2 class="section-title"><span>情境卡</span><small id="iq-count">${imageQuestions.length} 張</small></h2>
     <div class="grid" id="iq-grid">
@@ -1435,8 +1553,6 @@ ${imgQuestionCards}
     </div>
   </section>`);
     filterPairs.push("['iq-grid', 'iq-count']");
-  }
-  if (imageAnswers.length) {
     sections.push(`  <section class="section">
     <h2 class="section-title"><span>圖片卡</span><small id="ia-count">${imageAnswers.length} 張</small></h2>
     <div class="grid ia-grid" id="ia-grid">

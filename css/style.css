@@ -1424,3 +1424,68 @@ input[type="color"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- 卡包模式標籤（一般 general / 圖片 image） ---------- */
+
+.pack-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+.pack-mode-badge.image {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+:root[data-theme="dark"] .pack-mode-badge.image {
+  background: #451a03;
+  color: #fde68a;
+  border-color: #d97706;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pack-mode-badge.image {
+    background: #451a03;
+    color: #fde68a;
+    border-color: #d97706;
+  }
+}
+.pack-sub .tag.mode-tag {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.pack-sub .tag.mode-tag.image {
+  background: #fef3c7;
+  color: #92400e;
+}
+.mode-choice-group {
+  flex-direction: column;
+  gap: 8px;
+}
+.mode-choice-card {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.mode-choice-card:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.mode-choice-card input {
+  margin-top: 4px;
+}
+.mode-choice-card small {
+  color: var(--text-muted);
+  font-weight: 400;
+}

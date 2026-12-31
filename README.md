@@ -49,7 +49,7 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows x64（Tauri 2 `v0.1.5`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
+| Windows x64（Tauri 2 `v0.1.6`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
 | 網頁版（GitHub Pages，`dist-web/`） | ✅ 已部署並驗證可開啟 |
 | macOS／Linux（桌面版） | ⛔ 目前僅提供 Windows 桌面版（未提供其他平台建置） |
 
@@ -57,6 +57,10 @@
 
 ## 卡包規則
 
+- **卡包模式（嚴格分開）**：
+  - **一般模式（`mode: "general"`）**：僅包含 **題目（`questions`）＋ 答案（`answers`）**，不能混入情境卡或圖片卡。
+  - **圖片模式（`mode: "image"`）**：僅包含 **情境（`imageQuestions`）＋ 圖片（`imageAnswers`）**，不能混入文字題目或答案。
+  - 新增卡包時需選擇模式；匯入時若偵測到同時含文字與圖片內容，會自動拆分為兩個獨立卡包。合併、從其他卡包勾選匯入與併入匯入皆限制僅限相同模式。
 - **答案**：一個字串，不能是空的，也不能只有空格。
   - 支援 `<#RRGGBB>文字內容` 顏色標籤（例如 `<#FF5500>火焰答案`），標籤後不能沒有文字或只有空格。
 - **題目**：`第一段文字 ＿＿ 第二段文字 ＿＿ 第三段文字`，對應 JSON 中的 `segmentA`、`segmentB`、`segmentC`。
@@ -131,7 +135,7 @@
 - 寫入時先檢查內容是否為有效 JSON 且含 `deckShelfData` 欄位，再寫入暫存檔（`.tmp`）後取代原檔。
 - **工作坊卡包**（`src-tauri/src/workshop.rs`）：與設定檔共用同意。從 Steam 的 `libraryfolders.vdf` 找出遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`。找不到時可按「自行選擇資料夾…」（記於 `app_data_dir/workshop-dirs.json`）。工作坊卡包僅供讀取，可複製到「我的卡包」。
 - **檔案存取白名單**：`desktop_read` 僅允許讀取搜尋到或使用者透過系統對話框選擇的檔案。
-- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.5`）。
+- **檢查更新**（`src-tauri/src/lib.rs`）：查詢 `https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest`（`User-Agent: disasterpr-editor-tauri/<version>`），並以字串 `latest != version` 判斷（目前 `tauri.conf.json` 版本為 `0.1.6`）。
 
 `src-tauri/src/gamepaths.rs` 搜尋設定檔的位置：
 

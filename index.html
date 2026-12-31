@@ -93,12 +93,12 @@
         <p class="field-error" id="pack-label-error" hidden></p>
       </div>
       <dl class="meta">
-        <div><dt>類型</dt><dd id="pack-mode">—</dd></div>
+        <div><dt>模式</dt><dd><span id="pack-mode" class="pack-mode-badge">—</span></dd></div>
         <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
-        <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
-        <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
-        <div><dt>情境</dt><dd id="stat-image-questions">0</dd></div>
-        <div><dt>圖片</dt><dd id="stat-image-answers">0</dd></div>
+        <div id="stat-wrap-questions"><dt>題目</dt><dd id="stat-questions">0</dd></div>
+        <div id="stat-wrap-answers"><dt>答案</dt><dd id="stat-answers">0</dd></div>
+        <div id="stat-wrap-image-questions" hidden><dt>情境</dt><dd id="stat-image-questions">0</dd></div>
+        <div id="stat-wrap-image-answers" hidden><dt>圖片</dt><dd id="stat-image-answers">0</dd></div>
         <div class="meta-origin"><dt>來源</dt><dd><button type="button" id="pack-origin" class="origin-button">未記錄</button></dd></div>
       </dl>
       <div class="pack-actions">
@@ -121,10 +121,10 @@
       <button type="button" role="tab" id="tab-answers" aria-controls="panel-answers" aria-selected="false">
         答案 <span class="badge" id="tab-count-answers">0</span>
       </button>
-      <button type="button" role="tab" id="tab-image-questions" aria-controls="panel-image-questions" aria-selected="false">
+      <button type="button" role="tab" id="tab-image-questions" aria-controls="panel-image-questions" aria-selected="false" hidden>
         情境卡 <span class="badge" id="tab-count-image-questions">0</span>
       </button>
-      <button type="button" role="tab" id="tab-image-answers" aria-controls="panel-image-answers" aria-selected="false">
+      <button type="button" role="tab" id="tab-image-answers" aria-controls="panel-image-answers" aria-selected="false" hidden>
         圖片卡 <span class="badge" id="tab-count-image-answers">0</span>
       </button>
     </div>
@@ -295,17 +295,13 @@
           <label for="game-pack-select" id="game-title">試玩卡包：</label>
           <select id="game-pack-select"></select>
         </div>
-        <div class="input-mode-bar game-mode-switch" id="game-mode-switch" role="group" aria-label="試玩模式" hidden>
-          <button type="button" id="game-mode-text" class="mode-pill active" aria-pressed="true">文字模式</button>
-          <button type="button" id="game-mode-image" class="mode-pill" aria-pressed="false">圖片模式</button>
-        </div>
         <button type="button" id="game-history-btn">🕒 歷史紀錄 <span class="badge" id="game-history-count">0</span></button>
       </div>
 
       <div class="card game-question-card">
         <div class="game-card-accent"></div>
         <div class="game-section-head">
-          <h3>題目卡</h3>
+          <h3 id="game-question-heading">題目卡</h3>
           <button type="button" id="game-refresh-question">↻ 更換題目</button>
         </div>
         <div class="game-sentence" id="game-sentence" aria-live="polite"></div>
@@ -566,12 +562,12 @@
       </div>
       <div class="pick-columns">
         <fieldset class="check-group">
-          <legend>題目</legend>
+          <legend id="pick-q-legend">題目</legend>
           <label class="inline-check select-all"><input type="checkbox" id="pick-q-all"> 全選 <span id="pick-q-count"></span></label>
           <ul class="check-list" id="pick-q-list"></ul>
         </fieldset>
         <fieldset class="check-group">
-          <legend>答案</legend>
+          <legend id="pick-a-legend">答案</legend>
           <label class="inline-check select-all"><input type="checkbox" id="pick-a-all"> 全選 <span id="pick-a-count"></span></label>
           <ul class="check-list" id="pick-a-list"></ul>
         </fieldset>
@@ -581,6 +577,34 @@
         <span class="spacer"></span>
         <button value="cancel" formnovalidate>取消</button>
         <button type="button" id="pick-confirm" class="primary">匯入勾選項目</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 新增卡包 -->
+  <dialog id="dlg-new-pack" aria-labelledby="dlg-new-pack-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-new-pack-title">新增卡包</h2>
+      <p class="hint">一般模式（文字：題目＋答案）與圖片模式（情境＋圖片）必須分開管理，建立後即固定為該模式。</p>
+      <div class="field">
+        <label for="new-pack-label">卡包名稱</label>
+        <input id="new-pack-label" type="text" autocomplete="off" placeholder="例如：我的卡包">
+      </div>
+      <fieldset class="style-choice mode-choice-group">
+        <legend>卡包模式</legend>
+        <label class="mode-choice-card">
+          <input type="radio" name="new-pack-mode" value="general" checked>
+          <span><strong>一般模式</strong>（<code>mode: general</code>）<br><small>題目卡 ＋ 答案卡（文字）</small></span>
+        </label>
+        <label class="mode-choice-card">
+          <input type="radio" name="new-pack-mode" value="image">
+          <span><strong>圖片模式</strong>（<code>mode: image</code>）<br><small>情境卡 ＋ 圖片卡（圖片網址）</small></span>
+        </label>
+      </fieldset>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="new-pack-confirm" class="primary">建立卡包</button>
       </div>
     </form>
   </dialog>
