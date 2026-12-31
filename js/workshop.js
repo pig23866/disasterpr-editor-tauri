@@ -29,11 +29,13 @@ const WORKSHOP_KEYS = new Set([
 export function looksLikeWorkshopPack(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
   return 'generalAnswers' in data || 'generalQuestions' in data ||
-    'workshopFileId' in data || data.mode === 0 || data.mode === 1;
+    'workshopFileId' in data || data.mode === 0 || data.mode === 1 ||
+    data.mode === 2 || data.mode === PACK_MODE.GIF;
 }
 
-/** 卡包「類型」：工作坊以數字表示，0 為一般文字卡包、1 為圖片卡包 */
+/** 卡包「類型」：工作坊以數字表示，0 為一般文字卡包、1 為圖片卡包、2 為動圖（GIF）卡包 */
 function packMode(mode, data) {
+  if (mode === 2 || mode === PACK_MODE.GIF) return PACK_MODE.GIF;
   if (mode === 1 || mode === PACK_MODE.IMAGE) return PACK_MODE.IMAGE;
   if (mode === 0 || mode === PACK_MODE.GENERAL) return PACK_MODE.GENERAL;
   if (typeof mode === 'string' && mode) return mode;
@@ -75,6 +77,8 @@ export function workshopInfo(data, fileId = '') {
     tags: Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string') : [],
     mode,
     isImage: mode === PACK_MODE.IMAGE,
+    isGif: mode === PACK_MODE.GIF,
+    isMedia: mode === PACK_MODE.IMAGE || mode === PACK_MODE.GIF,
     questions: count(d.generalQuestions),
     answers: count(d.generalAnswers),
     imageQuestions: count(d.imageQuestions),

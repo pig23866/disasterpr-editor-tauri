@@ -9,6 +9,8 @@ import {
   createPack,
   PACK_MODE,
   isImagePack,
+  isGifPack,
+  isMediaPack,
   normalizePackMode,
   splitHybridPack,
   createQuestion,
@@ -150,6 +152,8 @@ const state = {
     'image-questions': new Set(),
     'image-answers': new Set(),
   },
+  packListFilter: 'all',
+  workshopFilter: 'all',
   gameMode: 'text',
   gameSelectedPackIds: [],
   gamePopoverMode: 'text',
@@ -914,19 +918,38 @@ function renderKind(kind) {
   else if (kind === 'image-answers') renderImageAnswers();
 }
 
+function packModeShortLabel(mode) {
+  const m = normalizePackMode(mode);
+  return m === PACK_MODE.GIF ? '動圖' : (m === PACK_MODE.IMAGE ? '圖片' : '一般');
+}
+
+function packModeFullLabel(mode) {
+  const m = normalizePackMode(mode);
+  return m === PACK_MODE.GIF ? '動圖模式 (gif)' : (m === PACK_MODE.IMAGE ? '圖片模式 (image)' : '一般模式 (general)');
+}
+
+function packModeTagClass(mode) {
+  const m = normalizePackMode(mode);
+  return m === PACK_MODE.GIF ? ' gif' : (m === PACK_MODE.IMAGE ? ' image' : '');
+}
+
+function isMediaGameMode(mode) {
+  return mode === 'image' || mode === 'gif';
+}
+
 function packCountsText(pack) {
-  if (isImagePack(pack)) {
+  if (isMediaPack(pack)) {
     return `${pack.imageQuestions?.length ?? 0} 情・${pack.imageAnswers?.length ?? 0} 圖`;
   }
   return `${pack.questions?.length ?? 0} 題・${pack.answers?.length ?? 0} 答`;
 }
 
 function visibleTabsForPack(pack = state.pack) {
-  return isImagePack(pack) ? ['image-questions', 'image-answers'] : ['questions', 'answers'];
+  return isMediaPack(pack) ? ['image-questions', 'image-answers'] : ['questions', 'answers'];
 }
 
 function applyPackModeUI() {
-  const imageMode = isImagePack(state.pack);
+  const imageMode = isMediaPack(state.pack);
   $('stat-wrap-questions').hidden = imageMode;
   $('stat-wrap-answers').hidden = imageMode;
   $('stat-wrap-image-questions').hidden = !imageMode;
@@ -947,11 +970,14 @@ function applyPackModeUI() {
 
 function renderMeta() {
   const { pack } = state;
-  const imageMode = isImagePack(pack);
+  const mode = normalizePackMode(pack.mode);
+  const imageMode = mode === PACK_MODE.IMAGE;
+  const gifMode = mode === PACK_MODE.GIF;
   $('pack-label').value = pack.label;
   const modeBadge = $('pack-mode');
-  modeBadge.textContent = imageMode ? '圖片 (image)' : '一般 (general)';
+  modeBadge.textContent = gifMode ? '動圖 (gif)' : (imageMode ? '圖片 (image)' : '一般 (general)');
   modeBadge.classList.toggle('image', imageMode);
+  modeBadge.classList.toggle('gif', gifMode);
   $('pack-created').textContent = formatDate(pack.createdAt);
   const origin = describeOrigin(state.entry.origin);
   $('pack-origin').textContent = origin;
@@ -1046,8 +1072,8 @@ function renderPackList() {
     state.pack.answers.length === 0 &&
     (state.pack.imageQuestions?.length ?? 0) === 0 &&
     (state.pack.imageAnswers?.length ?? 0) === 0;
-  const activeImageMode = isImagePack(state.pack);
-  const sameModeEntries = library.entries.filter((e) => isImagePack(e.pack) === activeImageMode);
+  const activeMode = normalizePackMode(state.pack.mode);
+  const sameModeEntries = library.entries.filter((e) => normalizePackMode(e.pack.mode) === activeMode);
   const singleSameMode = sameModeEntries.length < 2;
   const single = library.entries.length < 2;
   $('btn-merge').disabled = singleSameMode;
@@ -1055,14 +1081,36 @@ function renderPackList() {
   $('btn-diff').title = single ? '需要至少兩個卡包才能比較' : '比較兩個卡包的差異';
   $('btn-pick').disabled = singleSameMode;
   $('btn-merge').title = singleSameMode
-    ? `需要至少兩個「${activeImageMode ? '圖片' : '一般'}模式」卡包才能合併`
+    ? `需要至少兩個「${packModeShortLabel(activeMode)}模式」卡包才能合併`
     : '選擇相同模式的卡包合併為一個新卡包';
   $('btn-pick').title = singleSameMode
-    ? `需要至少兩個「${activeImageMode ? '圖片' : '一般'}模式」卡包`
-    : `從其他${activeImageMode ? '圖片' : '一般'}模式卡包勾選項目加入目前卡包`;
-  $('pack-list').replaceChildren(...library.entries.map((entry) => {
+    ? `需要至少兩個「${packModeShortLabel(activeMode)}模式」卡包`
+    : `從其他${packModeShortLabel(activeMode)}模式卡包勾選項目加入目前卡包`;
+
+  const counts = { all: library.entries.length, general: 0, image: 0, gif: 0 };
+  for (const e of library.entries) counts[normalizePackMode(e.pack.mode)]++;
+  for (const key of ['all', 'general', 'image', 'gif']) {
+    $(`pack-filter-count-${key}`).textContent = counts[key];
+  }
+  for (const btn of $('pack-filter-tabs').querySelectorAll('[data-pack-filter]')) {
+    btn.setAttribute('aria-selected', String(btn.dataset.packFilter === state.packListFilter));
+  }
+
+  const filtered = state.packListFilter === 'all'
+    ? library.entries
+    : library.entries.filter((e) => normalizePackMode(e.pack.mode) === state.packListFilter);
+
+  if (!filtered.length) {
+    $('pack-list').replaceChildren(el('li', {
+      class: 'pack-list-empty',
+      textContent: `沒有「${packModeShortLabel(state.packListFilter)}」分類的卡包`,
+    }));
+    return;
+  }
+
+  $('pack-list').replaceChildren(...filtered.map((entry) => {
     const { pack } = entry;
-    const imgMode = isImagePack(pack);
+    const mode = normalizePackMode(pack.mode);
     const errors = validatePack(pack).filter((x) => x.severity === Severity.ERROR).length;
     const btn = el('button', {
       type: 'button',
@@ -1071,7 +1119,7 @@ function renderPackList() {
     },
       el('span', { class: 'pack-name', textContent: packDisplayName(pack) }),
       el('span', { class: 'pack-sub' },
-        el('span', { class: `tag mode-tag${imgMode ? ' image' : ''}`, textContent: imgMode ? '圖片' : '一般' }),
+        el('span', { class: `tag mode-tag${packModeTagClass(mode)}`, textContent: packModeShortLabel(mode) }),
         packCountsText(pack),
         ...(errors ? [el('span', { class: 'pack-err', textContent: `${errors} 個錯誤` })] : []),
         ...slotNumbersOf(entry.id).map((n) => el('span', { class: 'tag', textContent: `設定檔欄位 ${n}` })),
@@ -1105,7 +1153,7 @@ function switchPack(id) {
 
 function openNewPack() {
   $('new-pack-label').value = '';
-  const curMode = isImagePack(state.pack) ? PACK_MODE.IMAGE : PACK_MODE.GENERAL;
+  const curMode = normalizePackMode(state.pack.mode);
   for (const radio of document.querySelectorAll('input[name="new-pack-mode"]')) {
     radio.checked = radio.value === curMode;
   }
@@ -1115,17 +1163,15 @@ function openNewPack() {
 
 function confirmNewPack() {
   const label = $('new-pack-label').value.trim();
-  const mode = document.querySelector('input[name="new-pack-mode"]:checked')?.value === PACK_MODE.IMAGE
-    ? PACK_MODE.IMAGE
-    : PACK_MODE.GENERAL;
+  const mode = normalizePackMode(document.querySelector('input[name="new-pack-mode"]:checked')?.value);
   $('dlg-new-pack').close();
-  change(`新增${mode === PACK_MODE.IMAGE ? '圖片' : '一般'}模式卡包`);
+  change(`新增${packModeShortLabel(mode)}模式卡包`);
   addPack(state.library, createPack({ label, mode }), { origin: createOrigin(OriginType.NEW) });
   resetFilters();
   renderAll();
   scheduleSave();
   if (!label) $('pack-label').focus();
-  toast(`已新增${mode === PACK_MODE.IMAGE ? '圖片模式 (image)' : '一般模式 (general)'}卡包`);
+  toast(`已新增${packModeFullLabel(mode)}卡包`);
 }
 
 function duplicateCurrentPack() {
@@ -2048,7 +2094,7 @@ function addImported(result, source) {
       importedStyle: result.inputStyle,
       origin: createOrigin(OriginType.IMPORT, source),
     });
-    const modeName = isImagePack(p) ? '圖片模式' : '一般模式';
+    const modeName = `${packModeShortLabel(p.mode)}模式`;
     summaries.push(`「${packDisplayName(p)}」（${modeName}）：${packCountsText(p)}`);
   }
   if (packsToAdd.length > 1) {
@@ -2178,12 +2224,12 @@ function confirmImport() {
   }
 
   if (currentImportMode() === 'merge') {
-    const targetImg = isImagePack(state.pack);
-    const srcImg = isImagePack(result.pack);
-    if (targetImg !== srcImg) {
+    const targetMode = normalizePackMode(state.pack.mode);
+    const srcMode = normalizePackMode(result.pack.mode);
+    if (targetMode !== srcMode) {
       showError(
         $('import-error'),
-        `模式不符！目前卡包為「${targetImg ? '圖片模式 (image)' : '一般模式 (general)'}」，匯入內容為「${srcImg ? '圖片模式 (image)' : '一般模式 (general)'}」。兩者必須分開，請切換到相同模式的卡包，或改選「新增為獨立卡包」。`,
+        `模式不符！目前卡包為「${packModeFullLabel(targetMode)}」，匯入內容為「${packModeFullLabel(srcMode)}」。各模式必須分開，請切換到相同模式的卡包，或改選「新增為獨立卡包」。`,
       );
       return;
     }
@@ -2224,8 +2270,8 @@ async function importFiles(files) {
           continue;
         }
         const parsed = parsePackInput(text).pack;
-        if (isImagePack(parsed) !== isImagePack(state.pack)) {
-          failed.push(`${file.name}：模式不符（${isImagePack(parsed) ? '圖片' : '一般'}模式無法併入${isImagePack(state.pack) ? '圖片' : '一般'}模式卡包）`);
+        if (normalizePackMode(parsed.mode) !== normalizePackMode(state.pack.mode)) {
+          failed.push(`${file.name}：模式不符（${packModeShortLabel(parsed.mode)}模式無法併入${packModeShortLabel(state.pack.mode)}模式卡包）`);
           continue;
         }
         parsedPacks.push(parsed);
@@ -2313,14 +2359,15 @@ function updateExportText() {
     hint.hidden = true;
   }
 
-  const imageMode = isImagePack(state.pack);
+  const imageMode = isMediaPack(state.pack);
+  const modeShort = packModeShortLabel(state.pack.mode);
   const overLimit = imageMode
     ? ((state.pack.imageAnswers?.length ?? 0) > MAX_ANSWERS_PER_PACK || (state.pack.imageQuestions?.length ?? 0) > MAX_QUESTIONS_PER_PACK)
     : (state.pack.answers.length > MAX_ANSWERS_PER_PACK || state.pack.questions.length > MAX_QUESTIONS_PER_PACK);
   const limitNotice = $('export-limit-notice');
   if (overLimit && mode === 'single') {
     limitNotice.textContent = imageMode
-      ? `提醒：此圖片卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 情境／${MAX_ANSWERS_PER_PACK} 圖片），建議切換至「自動分包」匯出。`
+      ? `提醒：此${modeShort}卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 情境／${MAX_ANSWERS_PER_PACK} 圖片），建議切換至「自動分包」匯出。`
       : `提醒：此卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 題／${MAX_ANSWERS_PER_PACK} 答），建議切換至「自動分包」匯出。`;
     limitNotice.hidden = false;
   } else {
@@ -2332,7 +2379,7 @@ function updateExportText() {
   } else if (mode === 'chunks') {
     const chunks = splitPack(state.pack);
     $('export-chunks-summary').textContent = imageMode
-      ? `依單包上限（${MAX_ANSWERS_PER_PACK} 張圖片／${MAX_QUESTIONS_PER_PACK} 張情境）共拆分為 ${chunks.length} 個編號圖片卡包，可逐一點擊複製或一次下載全部檔案：`
+      ? `依單包上限（${MAX_ANSWERS_PER_PACK} 張圖片／${MAX_QUESTIONS_PER_PACK} 張情境）共拆分為 ${chunks.length} 個編號${modeShort}卡包，可逐一點擊複製或一次下載全部檔案：`
       : `依單包上限（${MAX_ANSWERS_PER_PACK} 個答案／${MAX_QUESTIONS_PER_PACK} 個題目）共拆分為 ${chunks.length} 個編號卡包，可逐一點擊複製或一次下載全部檔案：`;
     $('export-chunks-list').replaceChildren(...chunks.map((chunk) => {
       const copyBtn = el('button', {
@@ -2438,13 +2485,13 @@ function checkedMergeIds() {
 
 function openMerge() {
   const activeId = state.entry.id;
-  const activeIsImg = isImagePack(state.pack);
-  const candidates = state.library.entries.filter((e) => isImagePack(e.pack) === activeIsImg);
+  const activeMode = normalizePackMode(state.pack.mode);
+  const candidates = state.library.entries.filter((e) => normalizePackMode(e.pack.mode) === activeMode);
   $('merge-list').replaceChildren(...candidates.map((entry) => el('li', {},
     el('label', {},
       el('input', { type: 'checkbox', value: entry.id, checked: entry.id === activeId }),
       el('span', { textContent: packDisplayName(entry.pack) }),
-      el('span', { class: 'sub', textContent: `${activeIsImg ? '[圖片] ' : '[一般] '}${packCountsText(entry.pack)}` }),
+      el('span', { class: 'sub', textContent: `[${packModeShortLabel(activeMode)}] ${packCountsText(entry.pack)}` }),
     ),
   )));
   $('merge-label').value = '';
@@ -2466,10 +2513,10 @@ function updateMergePreview() {
   }
   const { pack, stats } = mergePacks(packs);
   $('merge-label').placeholder = pack.label || '合併的卡包';
-  if (isImagePack(pack)) {
+  if (isMediaPack(pack)) {
     const dup = (stats.duplicateImageQuestions ?? 0) + (stats.duplicateImageAnswers ?? 0);
     $('merge-preview').textContent =
-      `合併 ${packs.length} 個圖片卡包 → ${stats.imageQuestions} 張情境卡、${stats.imageAnswers} 張圖片卡` +
+      `合併 ${packs.length} 個${packModeShortLabel(pack.mode)}卡包 → ${stats.imageQuestions} 張情境卡、${stats.imageAnswers} 張圖片卡` +
       (dup ? `（剔除 ${stats.duplicateImageQuestions} 張重複情境、${stats.duplicateImageAnswers} 張重複圖片）` : '（沒有重複項目）');
   } else {
     const dup = stats.duplicateQuestions + stats.duplicateAnswers;
@@ -2655,15 +2702,16 @@ function pickSource() {
 }
 
 function openPick() {
-  const activeIsImg = isImagePack(state.pack);
-  const others = state.library.entries.filter((e) => e.id !== state.entry.id && isImagePack(e.pack) === activeIsImg);
+  const activeMode = normalizePackMode(state.pack.mode);
+  const activeIsMedia = isMediaPack(state.pack);
+  const others = state.library.entries.filter((e) => e.id !== state.entry.id && normalizePackMode(e.pack.mode) === activeMode);
   if (!others.length) {
-    toast(`目前沒有其他「${activeIsImg ? '圖片' : '一般'}模式」的卡包可以匯入`);
+    toast(`目前沒有其他「${packModeShortLabel(activeMode)}模式」的卡包可以匯入`);
     return;
   }
   $('pick-target').textContent = packDisplayName(state.pack);
-  $('pick-q-legend').textContent = activeIsImg ? '情境卡' : '題目';
-  $('pick-a-legend').textContent = activeIsImg ? '圖片卡' : '答案';
+  $('pick-q-legend').textContent = activeIsMedia ? '情境卡' : '題目';
+  $('pick-a-legend').textContent = activeIsMedia ? '圖片卡' : '答案';
   $('pick-source').replaceChildren(...others.map((e) => el('option', {
     value: e.id,
     textContent: `${packDisplayName(e.pack)}（${packCountsText(e.pack)}）`,
@@ -2687,7 +2735,7 @@ function renderPickLists() {
   const source = pickSource();
   const target = state.pack;
   if (!source) return;
-  if (isImagePack(target)) {
+  if (isMediaPack(target)) {
     const haveIQ = new Set((target.imageQuestions ?? []).map(imageQuestionKey));
     const haveIA = new Set((target.imageAnswers ?? []).map(imageAnswerKey));
     $('pick-q-list').replaceChildren(...(source.imageQuestions ?? []).map((q, i) =>
@@ -2730,7 +2778,7 @@ function updatePickSummary() {
   }
   const q = pickBoxes('pick-q-list', { visibleOnly: false }).filter((b) => b.checked).length;
   const a = pickBoxes('pick-a-list', { visibleOnly: false }).filter((b) => b.checked).length;
-  $('pick-summary').textContent = isImagePack(state.pack)
+  $('pick-summary').textContent = isMediaPack(state.pack)
     ? `已勾選 ${q} 張情境卡、${a} 張圖片卡`
     : `已勾選 ${q} 個題目、${a} 個答案`;
   $('pick-confirm').disabled = q + a === 0;
@@ -2744,7 +2792,7 @@ function confirmPick() {
     .map((b) => Number(b.dataset.index));
   change(`從「${packDisplayName(source)}」匯入項目`);
   let result;
-  if (isImagePack(state.pack)) {
+  if (isMediaPack(state.pack)) {
     const imageQuestions = indexes('pick-q-list').map((i) => source.imageQuestions[i]);
     const imageAnswers = indexes('pick-a-list').map((i) => source.imageAnswers[i]);
     result = addItemsToPack(state.pack, { imageQuestions, imageAnswers });
@@ -2920,7 +2968,7 @@ function renderSettings() {
       select.append(el('option', { value: '__missing__', textContent: `（已刪除，保留原本內容：${label}）` }));
     }
     for (const entry of state.library.entries) {
-      if (isImagePack(entry.pack)) continue; // 設定檔文字欄位僅允許一般模式卡包
+      if (isMediaPack(entry.pack)) continue; // 設定檔文字欄位僅允許一般模式卡包
       select.append(el('option', {
         value: entry.id,
         textContent: `${packDisplayName(entry.pack)}（${entry.pack.questions.length} 題・${entry.pack.answers.length} 答）`,
@@ -3089,16 +3137,17 @@ function setMultiDefaultStyle() {
 }
 
 function renderMultiList(checkedIds = null) {
+  const activeMode = normalizePackMode(state.pack.mode);
   $('multi-list').replaceChildren(...state.library.entries.map((entry) => {
     const errors = packErrorCount(entry.pack);
-    const imgMode = isImagePack(entry.pack);
-    const checked = checkedIds ? checkedIds.has(entry.id) : (packHasContent(entry.pack) && imgMode === isImagePack(state.pack));
+    const mode = normalizePackMode(entry.pack.mode);
+    const checked = checkedIds ? checkedIds.has(entry.id) : (packHasContent(entry.pack) && mode === activeMode);
     return el('li', {},
       el('label', {},
         el('input', { type: 'checkbox', value: entry.id, checked }),
         el('span', { textContent: packDisplayName(entry.pack) }),
         el('span', { class: 'sub' },
-          `${imgMode ? '[圖片] ' : '[一般] '}${packCountsText(entry.pack)}`,
+          `[${packModeShortLabel(mode)}] ${packCountsText(entry.pack)}`,
           ...(errors ? [' ・', el('span', { class: 'err', textContent: `${errors} 個錯誤` })] : []),
         ),
       ),
@@ -3165,16 +3214,16 @@ function updateMulti() {
       $('multi-label').placeholder = '';
     } else if (modes.size > 1) {
       ready = false;
-      $('multi-merge-preview').textContent = '⚠ 無法同時合併「一般模式」與「圖片模式」卡包。';
+      $('multi-merge-preview').textContent = '⚠ 無法同時合併不同模式（一般／圖片／動圖）的卡包。';
       $('multi-text').value = '';
-      warning = '一般模式卡包與圖片模式卡包不能合併在一起，請取消勾選其中一種模式。';
+      warning = '不同模式（一般／圖片／動圖）的卡包不能合併在一起，請只勾選同一種模式。';
     } else {
       const { pack, stats, placeholder } = multiMergeResult(entries);
       $('multi-label').placeholder = placeholder;
-      if (isImagePack(pack)) {
+      if (isMediaPack(pack)) {
         const dup = (stats.duplicateImageQuestions ?? 0) + (stats.duplicateImageAnswers ?? 0);
         $('multi-merge-preview').textContent =
-          `${entries.length} 個圖片卡包 → ${stats.imageQuestions} 張情境卡、${stats.imageAnswers} 張圖片卡` +
+          `${entries.length} 個${packModeShortLabel(pack.mode)}卡包 → ${stats.imageQuestions} 張情境卡、${stats.imageAnswers} 張圖片卡` +
           (dup ? `（剔除 ${stats.duplicateImageQuestions} 張重複情境、${stats.duplicateImageAnswers} 張重複圖片）` : '（沒有重複項目）');
       } else {
         const dup = stats.duplicateQuestions + stats.duplicateAnswers;
@@ -3192,9 +3241,9 @@ function updateMulti() {
     $('multi-style-group').hidden = !loaded;
     if (!loaded) {
       ready = false;
-    } else if (entries.some((e) => isImagePack(e.pack))) {
+    } else if (entries.some((e) => isMediaPack(e.pack))) {
       ready = false;
-      warning = '遊戲設定檔文字卡包欄位僅支援「一般模式」卡包，請取消勾選圖片模式卡包。';
+      warning = '遊戲設定檔文字卡包欄位僅支援「一般模式」卡包，請取消勾選圖片／動圖模式卡包。';
     } else {
       const { doc, fileName, slots } = state.settings;
       const r = multiAssignResult(entries);
@@ -3454,10 +3503,10 @@ function openWorkshop() {
   if (!workshop) workshopLoad(() => desktop.findWorkshop());
 }
 
-/** 產生圖片卡包的內容比對鍵（避免所有圖片卡包在 pageContentKey 上碰撞） */
+/** 產生媒體卡包（圖片／動圖）的內容比對鍵（避免不同卡包在 pageContentKey 上碰撞） */
 function imagePackContentKey(pack) {
   return JSON.stringify({
-    mode: PACK_MODE.IMAGE,
+    mode: normalizePackMode(pack.mode),
     label: pack.label ?? '',
     imageQuestions: (pack.imageQuestions ?? []).map(imageQuestionKey),
     imageAnswers: (pack.imageAnswers ?? []).map(imageAnswerKey),
@@ -3468,12 +3517,12 @@ function imagePackContentKey(pack) {
 function findWorkshopCopy(item, pack) {
   const byOrigin = state.library.entries.find((e) => e.origin?.type === OriginType.WORKSHOP && e.origin.ref === item.fileId);
   if (byOrigin) return byOrigin;
-  if (isImagePack(pack)) {
+  if (isMediaPack(pack)) {
     const key = imagePackContentKey(pack);
-    return state.library.entries.find((e) => isImagePack(e.pack) && imagePackContentKey(e.pack) === key) ?? null;
+    return state.library.entries.find((e) => isMediaPack(e.pack) && imagePackContentKey(e.pack) === key) ?? null;
   }
   const key = pageContentKey(packToPage(pack));
-  return state.library.entries.find((e) => !isImagePack(e.pack) && pageContentKey(packToPage(e.pack)) === key) ?? null;
+  return state.library.entries.find((e) => !isMediaPack(e.pack) && pageContentKey(packToPage(e.pack)) === key) ?? null;
 }
 
 function workshopStatusText() {
@@ -3499,7 +3548,7 @@ function workshopStatusText() {
 function workshopItemNode(item) {
   const { info } = item;
   const title = el('p', { class: 'workshop-title' }, info.title || '（未命名）');
-  title.append(el('span', { class: 'tag', textContent: info.isImage ? '圖片' : '一般' }));
+  title.append(el('span', { class: `tag mode-tag${packModeTagClass(info.mode)}`, textContent: packModeShortLabel(info.mode) }));
   const status = state.settings ? communityStatus(state.settings.doc, item.fileId) : null;
   if (status) {
     title.append(el('span', { class: `tag${status.enabled ? ' on' : ''}`, textContent: status.enabled ? '已啟用' : '未啟用' }));
@@ -3516,12 +3565,12 @@ function workshopItemNode(item) {
   }
 
   const parts = [];
-  if (info.isImage) {
+  if (info.isMedia) {
     parts.push(`${info.imageQuestions} 情・${info.imageAnswers} 圖`);
     if (info.questions || info.answers) parts.push(`一般 ${info.questions} 題・${info.answers} 答`);
   } else {
     parts.push(`${info.questions} 題・${info.answers} 答`);
-    if (info.imageQuestions || info.imageAnswers) parts.push(`圖片 ${info.imageQuestions} 情・${info.imageAnswers} 圖`);
+    if (info.imageQuestions || info.imageAnswers) parts.push(`媒體 ${info.imageQuestions} 情・${info.imageAnswers} 圖`);
   }
   if (item.fileId) parts.push(`ID ${item.fileId}`);
   if (item.mtimeMs) parts.push(`更新於 ${formatTime(item.mtimeMs)}`);
@@ -3550,12 +3599,34 @@ function renderWorkshop() {
   const list = $('workshop-list');
   if (!workshop) {
     list.replaceChildren();
+    for (const key of ['all', 'general', 'image', 'gif']) {
+      $(`workshop-filter-count-${key}`).textContent = '0';
+    }
     $('workshop-dirs').hidden = true;
     $('workshop-status').textContent = '';
     return;
   }
+  const counts = { all: workshop.items.length, general: 0, image: 0, gif: 0 };
+  for (const item of workshop.items) counts[normalizePackMode(item.info.mode)]++;
+  for (const key of ['all', 'general', 'image', 'gif']) {
+    $(`workshop-filter-count-${key}`).textContent = counts[key];
+  }
+  for (const btn of $('workshop-filter-tabs').querySelectorAll('[data-workshop-filter]')) {
+    btn.setAttribute('aria-selected', String(btn.dataset.workshopFilter === state.workshopFilter));
+  }
+  const filtered = state.workshopFilter === 'all'
+    ? workshop.items
+    : workshop.items.filter((x) => normalizePackMode(x.info.mode) === state.workshopFilter);
+
   $('workshop-status').textContent = workshopStatusText();
-  list.replaceChildren(...workshop.items.map(workshopItemNode));
+  if (workshop.items.length && !filtered.length) {
+    list.replaceChildren(el('li', {
+      class: 'pack-list-empty',
+      textContent: `沒有「${packModeShortLabel(state.workshopFilter)}」分類的工作坊卡包`,
+    }));
+  } else {
+    list.replaceChildren(...filtered.map(workshopItemNode));
+  }
   $('workshop-dirs').hidden = !workshop.dirs.length;
   $('workshop-dir-list').replaceChildren(...workshop.dirs.map((d) =>
     el('li', {}, `${d.label}：`, el('code', {}, d.path))));
@@ -3596,8 +3667,8 @@ function workshopPageUrl(fileId) {
 let pendingWorkshopCopy = null;
 
 function formatPackModeCounts(pack) {
-  return isImagePack(pack)
-    ? `圖片模式：${pack.imageQuestions?.length ?? 0} 張情境卡、${pack.imageAnswers?.length ?? 0} 張圖片卡`
+  return isMediaPack(pack)
+    ? `${packModeShortLabel(pack.mode)}模式：${pack.imageQuestions?.length ?? 0} 張情境卡、${pack.imageAnswers?.length ?? 0} 張圖片卡`
     : `一般模式：${pack.questions?.length ?? 0} 個題目、${pack.answers?.length ?? 0} 個答案`;
 }
 
@@ -3853,11 +3924,13 @@ function isImagePackPlayable(pack) {
 }
 
 function isPackPlayable(pack) {
-  return isImagePack(pack) ? isImagePackPlayable(pack) : isTextPackPlayable(pack);
+  return isMediaPack(pack) ? isImagePackPlayable(pack) : isTextPackPlayable(pack);
 }
 
 function resolvePreferredGameMode(pack) {
-  return isImagePack(pack) ? 'image' : 'text';
+  if (isGifPack(pack)) return 'gif';
+  if (isImagePack(pack)) return 'image';
+  return 'text';
 }
 
 function getSessionStore() {
@@ -3868,45 +3941,62 @@ function getSessionStore() {
   }
 }
 
+function entriesForGameMode(mode) {
+  return state.library.entries.filter((e) => {
+    if (mode === 'gif') return isGifPack(e.pack);
+    if (mode === 'image') return isImagePack(e.pack);
+    return !isMediaPack(e.pack);
+  });
+}
+
+function packHasAnyCard(pack, mode) {
+  if (isMediaGameMode(mode)) {
+    return (pack?.imageQuestions?.length ?? 0) > 0 || (pack?.imageAnswers?.length ?? 0) > 0;
+  }
+  return (pack?.questions?.length ?? 0) > 0 || (pack?.answers?.length ?? 0) > 0;
+}
+
+function isCombinedPlayable(packs, mode) {
+  const combined = combinePlayablePacks(packs, mode);
+  return isMediaGameMode(mode) ? isImagePackPlayable(combined) : isTextPackPlayable(combined);
+}
+
 function playableEntriesForMode(mode) {
-  return state.library.entries.filter((e) =>
-    mode === 'image' ? isImagePack(e.pack) && isImagePackPlayable(e.pack) : !isImagePack(e.pack) && isTextPackPlayable(e.pack),
+  return entriesForGameMode(mode).filter((e) =>
+    isMediaGameMode(mode) ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack),
   );
 }
 
 function syncGameSelection() {
-  const validForMode = (mode) => new Set(playableEntriesForMode(mode).map((e) => e.id));
-  let validIds = validForMode(state.gameMode);
+  const validForMode = (mode) => new Set(entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id));
+  const validIds = validForMode(state.gameMode);
   state.gameSelectedPackIds = (state.gameSelectedPackIds ?? []).filter((id) => validIds.has(id));
-  if (state.gameSelectedPackIds.length > 0) return true;
+  const selectedPacks = getSelectedGameEntries().map((e) => e.pack);
+  if (state.gameSelectedPackIds.length > 0 && isCombinedPlayable(selectedPacks, state.gameMode)) return true;
 
-  // 若目前模式下已無選中卡包，優先嘗試目前編輯中的卡包
+  // 若目前模式下無法組成可玩組合，優先嘗試目前編輯中的卡包
   if (isPackPlayable(state.pack)) {
     state.gameMode = resolvePreferredGameMode(state.pack);
     state.gameSelectedPackIds = [state.entry.id];
     return true;
   }
-  const sameMode = playableEntriesForMode(state.gameMode);
-  if (sameMode.length > 0) {
-    state.gameSelectedPackIds = [sameMode[0].id];
-    return true;
-  }
-  const fallbackMode = state.gameMode === 'image' ? 'text' : 'image';
-  const fallbackEntries = playableEntriesForMode(fallbackMode);
-  if (fallbackEntries.length > 0) {
-    state.gameMode = fallbackMode;
-    state.gameSelectedPackIds = [fallbackEntries[0].id];
-    return true;
+  for (const candidateMode of [state.gameMode, 'text', 'image', 'gif']) {
+    const modeEntries = entriesForGameMode(candidateMode).filter((e) => packHasAnyCard(e.pack, candidateMode));
+    if (isCombinedPlayable(modeEntries.map((e) => e.pack), candidateMode)) {
+      const singlePlayable = modeEntries.find((e) =>
+        isMediaGameMode(candidateMode) ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack),
+      );
+      state.gameMode = candidateMode;
+      state.gameSelectedPackIds = singlePlayable ? [singlePlayable.id] : modeEntries.map((e) => e.id);
+      return true;
+    }
   }
   return false;
 }
 
 function getSelectedGameEntries() {
   const idSet = new Set(state.gameSelectedPackIds);
-  return state.library.entries.filter((e) =>
-    idSet.has(e.id) &&
-    (state.gameMode === 'image' ? isImagePack(e.pack) && isImagePackPlayable(e.pack) : !isImagePack(e.pack) && isTextPackPlayable(e.pack)),
-  );
+  return entriesForGameMode(state.gameMode).filter((e) => idSet.has(e.id));
 }
 
 function getCombinedGamePack() {
@@ -3932,15 +4022,16 @@ function ensureGameRound({ forceNew = false } = {}) {
   const storageKey = getGameStorageKey();
   const combinedPack = getCombinedGamePack();
   const mode = state.gameMode;
+  const roundKind = isMediaGameMode(mode) ? 'image' : 'text';
   if (!forceNew) {
     const saved = loadPlaySession(getSessionStore(), storageKey);
-    if (saved && (saved.mode ?? 'text') === mode) {
+    if (saved && (saved.mode ?? 'text') === roundKind) {
       state.gameRound = saved;
       return saved;
     }
   }
-  const prevQuestion = state.gameRound?.mode === mode ? state.gameRound.question : null;
-  state.gameRound = mode === 'image'
+  const prevQuestion = state.gameRound?.mode === roundKind ? state.gameRound.question : null;
+  state.gameRound = roundKind === 'image'
     ? createImageRoundState(combinedPack, { prevQuestion })
     : createRoundState(combinedPack, { prevQuestion });
   savePlaySession(getSessionStore(), storageKey, state.gameRound);
@@ -3954,7 +4045,7 @@ function openGameView() {
       state.gameSelectedPackIds = [state.entry.id];
     }
   } else if (!syncGameSelection()) {
-    toast('目前沒有可試玩的卡包（一般模式需至少 1 題＋1 答；圖片模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
+    toast('目前沒有可試玩的卡包（一般模式需至少 1 題＋1 答；圖片／動圖模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
     return;
   }
   state.view = 'game';
@@ -4005,31 +4096,28 @@ function toggleGamePackPopover() {
 
 function renderGamePackPopover() {
   const mode = state.gamePopoverMode;
-  const textPlayable = playableEntriesForMode('text');
-  const imagePlayable = playableEntriesForMode('image');
+  const canPlayMode = (m) => isCombinedPlayable(entriesForGameMode(m).map((e) => e.pack), m);
   $('game-mode-text').setAttribute('aria-selected', String(mode === 'text'));
   $('game-mode-image').setAttribute('aria-selected', String(mode === 'image'));
-  $('game-mode-text').disabled = textPlayable.length === 0;
-  $('game-mode-image').disabled = imagePlayable.length === 0;
+  $('game-mode-gif').setAttribute('aria-selected', String(mode === 'gif'));
+  $('game-mode-text').disabled = !canPlayMode('text');
+  $('game-mode-image').disabled = !canPlayMode('image');
+  $('game-mode-gif').disabled = !canPlayMode('gif');
 
-  const entries = state.library.entries.filter((e) =>
-    mode === 'image' ? isImagePack(e.pack) : !isImagePack(e.pack),
-  );
+  const entries = entriesForGameMode(mode);
   const draftSet = new Set(state.gamePopoverDraftIds);
   const list = $('game-pack-list');
 
   if (!entries.length) {
-    list.replaceChildren(el('p', {
-      class: 'game-pack-empty',
-      textContent: mode === 'image' ? '目前沒有圖片模式卡包' : '目前沒有一般文字卡包',
-    }));
+    const emptyLabel = mode === 'gif' ? '目前沒有動圖模式卡包' : (mode === 'image' ? '目前沒有圖片模式卡包' : '目前沒有一般文字卡包');
+    list.replaceChildren(el('p', { class: 'game-pack-empty', textContent: emptyLabel }));
   } else {
     list.replaceChildren(...entries.map((e) => {
-      const playable = mode === 'image' ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack);
+      const hasAny = packHasAnyCard(e.pack, mode);
       const cb = el('input', {
         type: 'checkbox',
-        checked: playable && draftSet.has(e.id),
-        disabled: !playable,
+        checked: hasAny && draftSet.has(e.id),
+        disabled: !hasAny,
       });
       cb.addEventListener('change', () => {
         if (cb.checked) {
@@ -4039,11 +4127,11 @@ function renderGamePackPopover() {
         }
         updateGamePopoverSummary();
       });
-      return el('label', { class: `game-pack-option${playable ? '' : ' disabled'}` },
+      return el('label', { class: `game-pack-option${hasAny ? '' : ' disabled'}` },
         el('span', { class: 'game-pack-option-left' },
           cb,
           el('span', { class: 'game-pack-option-name', textContent: packDisplayName(e.pack) })),
-        el('span', { class: 'game-pack-option-meta', textContent: playable ? packCountsText(e.pack) : '卡牌不足' }),
+        el('span', { class: 'game-pack-option-meta', textContent: hasAny ? packCountsText(e.pack) : '無卡牌' }),
       );
     }));
   }
@@ -4052,24 +4140,26 @@ function renderGamePackPopover() {
 
 function updateGamePopoverSummary() {
   const mode = state.gamePopoverMode;
-  const playableIds = new Set(playableEntriesForMode(mode).map((e) => e.id));
-  const selectedIds = state.gamePopoverDraftIds.filter((id) => playableIds.has(id));
+  const media = isMediaGameMode(mode);
+  const validIds = new Set(entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id));
+  const selectedIds = state.gamePopoverDraftIds.filter((id) => validIds.has(id));
   const selectedPacks = state.library.entries
     .filter((e) => selectedIds.includes(e.id))
     .map((e) => e.pack);
   const combined = combinePlayablePacks(selectedPacks, mode);
-  const countText = mode === 'image'
+  const ready = media ? isImagePackPlayable(combined) : isTextPackPlayable(combined);
+  const countText = media
     ? `${combined.imageQuestions.length} 情・${combined.imageAnswers.length} 圖`
     : `${combined.questions.length} 題・${combined.answers.length} 答`;
   $('game-pack-summary').textContent = selectedIds.length
-    ? `已選 ${selectedIds.length} 包・${countText}`
+    ? (ready ? `已選 ${selectedIds.length} 包・${countText}` : `需同時有題目與答案（${countText}）`)
     : '請至少選擇 1 個卡包';
-  $('game-pack-apply').disabled = selectedIds.length === 0;
+  $('game-pack-apply').disabled = !ready;
 }
 
 function renderGamePackButton() {
   const count = state.gameSelectedPackIds.length;
-  const modeText = state.gameMode === 'image' ? '圖片' : '一般';
+  const modeText = state.gameMode === 'gif' ? '動圖' : (state.gameMode === 'image' ? '圖片' : '一般');
   $('game-title').textContent = count > 1
     ? `📦 選卡包 (${count}・${modeText})`
     : `📦 ${getGamePackLabel()}`;
@@ -4133,13 +4223,15 @@ function renderGameView() {
   renderGamePackButton();
 
   const mode = state.gameMode;
-  $('game-refresh-question').textContent = mode === 'image' ? '↻ 換情境' : '↻ 換題';
+  const media = isMediaGameMode(mode);
+  const roundKind = media ? 'image' : 'text';
+  $('game-refresh-question').textContent = media ? '↻ 換情境' : '↻ 換題';
 
   const storageKey = getGameStorageKey();
   const historyRecords = loadPlayHistory(storage, storageKey);
   $('game-history-count').textContent = historyRecords.length;
 
-  const round = state.gameRound && (state.gameRound.mode ?? 'text') === mode
+  const round = state.gameRound && (state.gameRound.mode ?? 'text') === roundKind
     ? state.gameRound
     : ensureGameRound();
   const sentence = $('game-sentence');
@@ -4162,7 +4254,7 @@ function renderGameView() {
   }
 
   const { question, blanksCount, selectedAnswers, isSubmitted, hand } = round;
-  if (mode === 'image') {
+  if (media) {
     const promptText = String(question);
     const fontSize = computeWhiteboardFontSize(promptText, { isImage: true });
     sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
@@ -4207,7 +4299,7 @@ function renderGameView() {
   $('game-save-image').hidden = !isSubmitted;
 
   const slotsFull = selectedAnswers.every((a) => a !== null);
-  const cardNodes = mode === 'image'
+  const cardNodes = media
     ? hand.map((card, idx) => {
         const loadingHint = el('div', { class: 'img-loading', textContent: '載入中…' });
         const img = el('img', { src: card?.url ?? '', alt: `圖片手牌 ${idx + 1}`, crossOrigin: 'anonymous', loading: 'lazy' });
@@ -4343,34 +4435,42 @@ function bindGameMode() {
     toggleGamePackPopover();
   });
   $('game-pack-close').addEventListener('click', closeGamePackPopover);
-  $('game-mode-text').addEventListener('click', () => {
-    if (state.gamePopoverMode === 'text') return;
-    state.gamePopoverMode = 'text';
-    const available = playableEntriesForMode('text').map((e) => e.id);
-    state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
+  const selectGamePopoverMode = (nextMode) => {
+    if (state.gamePopoverMode === nextMode) return;
+    state.gamePopoverMode = nextMode;
+    const withCards = entriesForGameMode(nextMode).filter((e) => packHasAnyCard(e.pack, nextMode));
+    const singlePlayable = withCards.filter((e) =>
+      isMediaGameMode(nextMode) ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack),
+    );
+    if (singlePlayable.some((e) => e.id === state.entry.id)) {
+      state.gamePopoverDraftIds = [state.entry.id];
+    } else if (singlePlayable.length > 0) {
+      state.gamePopoverDraftIds = [singlePlayable[0].id];
+    } else {
+      state.gamePopoverDraftIds = withCards.map((e) => e.id);
+    }
     renderGamePackPopover();
-  });
-  $('game-mode-image').addEventListener('click', () => {
-    if (state.gamePopoverMode === 'image') return;
-    state.gamePopoverMode = 'image';
-    const available = playableEntriesForMode('image').map((e) => e.id);
-    state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
-    renderGamePackPopover();
-  });
+  };
+  $('game-mode-text').addEventListener('click', () => selectGamePopoverMode('text'));
+  $('game-mode-image').addEventListener('click', () => selectGamePopoverMode('image'));
+  $('game-mode-gif').addEventListener('click', () => selectGamePopoverMode('gif'));
   $('game-pack-select-all').addEventListener('click', () => {
-    state.gamePopoverDraftIds = playableEntriesForMode(state.gamePopoverMode).map((e) => e.id);
+    const mode = state.gamePopoverMode;
+    state.gamePopoverDraftIds = entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id);
     renderGamePackPopover();
   });
   $('game-pack-select-one').addEventListener('click', () => {
-    const available = playableEntriesForMode(state.gamePopoverMode).map((e) => e.id);
+    const mode = state.gamePopoverMode;
+    const available = playableEntriesForMode(mode).map((e) => e.id);
     state.gamePopoverDraftIds = available.includes(state.entry.id) ? [state.entry.id] : available.slice(0, 1);
     renderGamePackPopover();
   });
   $('game-pack-apply').addEventListener('click', () => {
     const mode = state.gamePopoverMode;
-    const validIds = new Set(playableEntriesForMode(mode).map((e) => e.id));
+    const validIds = new Set(entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id));
     const nextIds = [...new Set(state.gamePopoverDraftIds.filter((id) => validIds.has(id)))];
-    if (!nextIds.length) return;
+    const nextPacks = state.library.entries.filter((e) => nextIds.includes(e.id)).map((e) => e.pack);
+    if (!nextIds.length || !isCombinedPlayable(nextPacks, mode)) return;
     const prevKey = getGameStorageKey();
     const nextKey = gameSelectionKey(mode, nextIds);
     state.gameMode = mode;
@@ -4395,7 +4495,7 @@ function bindGameMode() {
   });
   $('game-refresh-question').addEventListener('click', () => {
     const combinedPack = getCombinedGamePack();
-    const ok = state.gameMode === 'image'
+    const ok = isMediaGameMode(state.gameMode)
       ? refreshImageRoundQuestion(state.gameRound, combinedPack)
       : refreshRoundQuestion(state.gameRound, combinedPack);
     if (ok) {
@@ -4405,7 +4505,7 @@ function bindGameMode() {
   });
   $('game-redraw-hand').addEventListener('click', () => {
     const combinedPack = getCombinedGamePack();
-    const ok = state.gameMode === 'image'
+    const ok = isMediaGameMode(state.gameMode)
       ? redrawImageRoundHand(state.gameRound, combinedPack)
       : redrawRoundHand(state.gameRound, combinedPack);
     if (ok) {
@@ -4597,6 +4697,18 @@ function init() {
     });
   }
   $('pick-confirm').addEventListener('click', confirmPick);
+  $('pack-filter-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pack-filter]');
+    if (!btn) return;
+    state.packListFilter = btn.dataset.packFilter;
+    renderPackList();
+  });
+  $('workshop-filter-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-workshop-filter]');
+    if (!btn) return;
+    state.workshopFilter = btn.dataset.workshopFilter;
+    renderWorkshop();
+  });
   $('pack-list').addEventListener('click', (e) => {
     const btn = e.target.closest('.pack-item');
     if (btn) switchPack(btn.dataset.id);

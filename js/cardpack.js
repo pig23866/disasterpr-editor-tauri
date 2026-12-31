@@ -43,6 +43,8 @@ export const PACK_MODE = Object.freeze({
   GENERAL: 'general',
   /** 圖片卡包（情境 + 圖片） */
   IMAGE: 'image',
+  /** 動圖卡包（情境 + GIF 動圖） */
+  GIF: 'gif',
 });
 
 /** 判斷卡包是否為圖片模式 */
@@ -50,13 +52,25 @@ export function isImagePack(pack) {
   return pack?.mode === PACK_MODE.IMAGE;
 }
 
-/** 正規化卡包模式（僅允許 'general' 與 'image'） */
+/** 判斷卡包是否為動圖模式 */
+export function isGifPack(pack) {
+  return pack?.mode === PACK_MODE.GIF;
+}
+
+/** 判斷卡包是否為媒體卡包（圖片或動圖，皆使用 imageQuestions / imageAnswers） */
+export function isMediaPack(pack) {
+  return pack?.mode === PACK_MODE.IMAGE || pack?.mode === PACK_MODE.GIF;
+}
+
+/** 正規化卡包模式（僅允許 'general'、'image' 與 'gif'） */
 export function normalizePackMode(mode) {
-  return mode === PACK_MODE.IMAGE ? PACK_MODE.IMAGE : PACK_MODE.GENERAL;
+  if (mode === PACK_MODE.GIF || mode === 2) return PACK_MODE.GIF;
+  if (mode === PACK_MODE.IMAGE || mode === 1) return PACK_MODE.IMAGE;
+  return PACK_MODE.GENERAL;
 }
 
 /**
- * 若一個卡包同時含有文字與圖片內容，拆分成一般模式與圖片模式兩個獨立卡包。
+ * 若一個卡包同時含有文字與圖片／動圖內容，拆分成一般模式與媒體模式兩個獨立卡包。
  * 若只有單一類型則回傳包含原卡包的單一陣列。
  * @param {object} pack
  * @returns {object[]}
@@ -65,10 +79,13 @@ export function splitHybridPack(pack) {
   const hasText = (pack.answers?.length ?? 0) > 0 || (pack.questions?.length ?? 0) > 0;
   const hasImage = (pack.imageAnswers?.length ?? 0) > 0 || (pack.imageQuestions?.length ?? 0) > 0;
   if (!(hasText && hasImage)) {
-    const mode = hasImage ? PACK_MODE.IMAGE : normalizePackMode(pack.mode);
+    const mode = hasImage
+      ? (pack.mode === PACK_MODE.GIF ? PACK_MODE.GIF : PACK_MODE.IMAGE)
+      : normalizePackMode(pack.mode);
     return [{ ...structuredClone(pack), mode }];
   }
   const baseLabel = (pack.label ?? '').trim() || '未命名卡包';
+  const mediaMode = pack.mode === PACK_MODE.GIF ? PACK_MODE.GIF : PACK_MODE.IMAGE;
   const textPack = {
     ...structuredClone(pack),
     mode: PACK_MODE.GENERAL,
@@ -78,8 +95,8 @@ export function splitHybridPack(pack) {
   };
   const imgPack = {
     ...structuredClone(pack),
-    mode: PACK_MODE.IMAGE,
-    label: `${baseLabel}（圖片）`,
+    mode: mediaMode,
+    label: `${baseLabel}（${mediaMode === PACK_MODE.GIF ? '動圖' : '圖片'}）`,
     answers: [],
     questions: [],
   };
@@ -472,14 +489,14 @@ export function fromJSON(data) {
     return q;
   });
 
-  // 自動校正模式：若沒有文字內容卻有圖片內容，視為圖片模式（mode: "image"）
+  // 自動校正模式：若沒有文字內容卻有圖片／動圖內容，且原模式不是 image/gif，視為圖片模式（mode: "image"）
   const hasText = pack.answers.length > 0 || pack.questions.length > 0;
   const hasImage = pack.imageAnswers.length > 0 || pack.imageQuestions.length > 0;
-  if (hasImage && !hasText && pack.mode !== PACK_MODE.IMAGE) {
+  if (hasImage && !hasText && !isMediaPack(pack)) {
     pack.mode = PACK_MODE.IMAGE;
     notices.push('偵測到僅含情境卡／圖片卡，已自動將模式設為「圖片模式 (image)」');
   } else if (hasText && hasImage) {
-    notices.push('此檔案同時含有文字與圖片內容；一般模式與圖片模式必須分開，建議分開管理或重新匯入時自動拆分。');
+    notices.push('此檔案同時含有文字與圖片／動圖內容；一般模式與圖片／動圖模式必須分開，建議分開管理或重新匯入時自動拆分。');
   }
 
   // 保留未知欄位
@@ -697,21 +714,23 @@ export function validatePack(pack) {
     add(Severity.ERROR, 'pack', null, 'label', '卡包名稱不能是空的或只有空格');
   }
 
-  const imageMode = isImagePack(pack);
+  const mediaMode = isMediaPack(pack);
+  const gifMode = isGifPack(pack);
+  const modeLabel = gifMode ? '動圖模式' : (mediaMode ? '圖片模式' : '一般模式');
   const hasText = (pack.answers?.length ?? 0) > 0 || (pack.questions?.length ?? 0) > 0;
   const hasImage = (pack.imageAnswers?.length ?? 0) > 0 || (pack.imageQuestions?.length ?? 0) > 0;
 
-  if (imageMode) {
-    if (!(pack.imageAnswers?.length)) add(Severity.WARNING, 'pack', null, 'imageAnswers', '圖片模式卡包沒有任何圖片卡');
-    if (!(pack.imageQuestions?.length)) add(Severity.WARNING, 'pack', null, 'imageQuestions', '圖片模式卡包沒有任何情境卡');
+  if (mediaMode) {
+    if (!(pack.imageAnswers?.length)) add(Severity.WARNING, 'pack', null, 'imageAnswers', `${modeLabel}卡包沒有任何${gifMode ? '動圖' : '圖片'}卡`);
+    if (!(pack.imageQuestions?.length)) add(Severity.WARNING, 'pack', null, 'imageQuestions', `${modeLabel}卡包沒有任何情境卡`);
     if (hasText) {
-      add(Severity.ERROR, 'pack', null, 'mode', '圖片模式卡包不能包含文字題目或答案（必須與一般模式分開）');
+      add(Severity.ERROR, 'pack', null, 'mode', `${modeLabel}卡包不能包含文字題目或答案（必須與一般模式分開）`);
     }
   } else {
     if (!(pack.answers?.length)) add(Severity.WARNING, 'pack', null, 'answers', '一般模式卡包沒有任何答案');
     if (!(pack.questions?.length)) add(Severity.WARNING, 'pack', null, 'questions', '一般模式卡包沒有任何題目');
     if (hasImage) {
-      add(Severity.ERROR, 'pack', null, 'mode', '一般模式卡包不能包含情境卡或圖片卡（必須與圖片模式分開）');
+      add(Severity.ERROR, 'pack', null, 'mode', '一般模式卡包不能包含情境卡或圖片／動圖卡（必須與圖片／動圖模式分開）');
     }
   }
 
@@ -821,7 +840,7 @@ export function mergePacks(packs, options = {}) {
   if (!packs.length) throw new CardPackError('至少需要選擇一個卡包');
   const modes = new Set(packs.map((p) => normalizePackMode(p.mode)));
   if (modes.size > 1) {
-    throw new CardPackError('一般模式卡包與圖片模式卡包不能合併在一起，請分開合併');
+    throw new CardPackError('不同模式（一般／圖片／動圖）的卡包不能合併在一起，請分開合併');
   }
   const mode = normalizePackMode(packs[0].mode);
   const pack = createPack({
@@ -831,7 +850,7 @@ export function mergePacks(packs, options = {}) {
   });
   const all = (key) => packs.flatMap((p) => p[key] ?? []);
 
-  if (mode === PACK_MODE.IMAGE) {
+  if (mode === PACK_MODE.IMAGE || mode === PACK_MODE.GIF) {
     const imageAnswers = dedupe(all('imageAnswers'), imageAnswerKey);
     const imageQuestions = dedupe(all('imageQuestions'), imageQuestionKey);
     pack.imageAnswers = structuredClone(imageAnswers.items);
@@ -883,7 +902,7 @@ export function mergePacks(packs, options = {}) {
  * @param {{skipDuplicates?: boolean}} [options]
  */
 export function addItemsToPack(target, { answers = [], questions = [], imageAnswers = [], imageQuestions = [] } = {}, { skipDuplicates = true } = {}) {
-  if (isImagePack(target)) {
+  if (isMediaPack(target)) {
     if (!Array.isArray(target.imageAnswers)) target.imageAnswers = [];
     if (!Array.isArray(target.imageQuestions)) target.imageQuestions = [];
     let newIA = imageAnswers;
@@ -1352,7 +1371,7 @@ export function importItemsWithReport(target, sources) {
   const duplicateImageAnswers = [];
   const duplicateImageQuestions = [];
 
-  const targetIsImage = isImagePack(target);
+  const targetIsImage = isMediaPack(target);
   for (const src of list) {
     if (!src || typeof src !== 'object') continue;
     if (!targetIsImage && Array.isArray(src.answers)) {
@@ -1453,8 +1472,8 @@ export function splitPack(pack, {
 } = {}) {
   const safeMaxA = Math.max(1, Math.floor(maxAnswers));
   const safeMaxQ = Math.max(1, Math.floor(maxQuestions));
-  const imageMode = isImagePack(pack);
-  const mode = imageMode ? PACK_MODE.IMAGE : PACK_MODE.GENERAL;
+  const imageMode = isMediaPack(pack);
+  const mode = normalizePackMode(pack.mode);
   const answers = imageMode ? [] : (pack.answers ?? []);
   const questions = imageMode ? [] : (pack.questions ?? []);
   const imageAnswers = imageMode ? (pack.imageAnswers ?? []) : [];
@@ -1504,15 +1523,16 @@ function escapeHtml(str) {
 export function packToHtmlPreview(pack) {
   const title = (pack.label ?? '').trim() || '未命名卡包';
   const escapedTitle = escapeHtml(title);
-  const imageMode = isImagePack(pack);
+  const imageMode = isMediaPack(pack);
   const questions = imageMode ? [] : (pack.questions ?? []);
   const answers = imageMode ? [] : (pack.answers ?? []);
   const imageQuestions = imageMode ? (pack.imageQuestions ?? []) : [];
   const imageAnswers = imageMode ? (pack.imageAnswers ?? []) : [];
 
+  const modeTitle = isGifPack(pack) ? '動圖模式' : (imageMode ? '圖片模式' : '一般模式');
   const statsParts = imageMode
-    ? [`圖片模式`, `情境卡 ${imageQuestions.length} 張`, `圖片卡 ${imageAnswers.length} 張`]
-    : [`一般模式`, `題目卡 ${questions.length} 張`, `答案卡 ${answers.length} 張`];
+    ? [modeTitle, `情境卡 ${imageQuestions.length} 張`, `圖片卡 ${imageAnswers.length} 張`]
+    : [modeTitle, `題目卡 ${questions.length} 張`, `答案卡 ${answers.length} 張`];
 
   const questionCards = questions.map((q, idx) => {
     const segA = escapeHtml(q.segmentA);

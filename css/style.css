@@ -1233,16 +1233,18 @@ input[type="color"] {
   background: #1b817b;
 }
 
-/* 底部雙排重疊手牌（5 + 6） */
+/* 底部雙排手牌（5 + 6，無重疊，第一排在第二排上方） */
 .game-hand-stage {
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding-top: 26px;
+  padding-top: 4px;
+  padding-bottom: 18px;
 }
 .game-hand {
   display: flex;
   flex-direction: column;
+  gap: 12px;
   width: 100%;
 }
 .game-hand-row {
@@ -1252,7 +1254,7 @@ input[type="color"] {
 .game-hand-row-top {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 0 4.5%;
-  margin-bottom: -36px;
+  margin-bottom: 0;
   position: relative;
   z-index: 10;
 }
@@ -1274,9 +1276,9 @@ input[type="color"] {
   background: #21968f;
   border: 3px solid #f0c94d;
   color: #ffffff;
-  min-height: 114px;
-  padding: 12px 12px 18px;
-  border-radius: 16px 16px 8px 8px;
+  min-height: 92px;
+  padding: 12px;
+  border-radius: 16px;
   font-weight: 900;
   font-size: 1.05rem;
   line-height: 1.35;
@@ -1285,41 +1287,32 @@ input[type="color"] {
   overflow-wrap: anywhere;
   text-align: center;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
-.game-hand-row-top .game-answer-card {
-  padding-bottom: 40px;
-}
 .game-answer-card:hover:not(:disabled) {
   background: #1ea8a0;
-  transform: translateY(-34px) scale(1.06);
+  transform: translateY(-6px) scale(1.03);
   z-index: 50;
-  box-shadow: 0 14px 28px rgba(8, 16, 28, 0.48);
+  box-shadow: 0 12px 24px rgba(8, 16, 28, 0.44);
 }
 .game-answer-card:active:not(:disabled) {
-  transform: translateY(-20px) scale(1.03);
+  transform: translateY(-2px) scale(1.01);
 }
 .game-answer-card:disabled {
   opacity: 0.56;
   cursor: not-allowed;
 }
 .game-answer-card.game-image-card {
-  height: 136px;
-  min-height: 136px;
+  height: 124px;
+  min-height: 124px;
   padding: 6px;
   align-items: center;
 }
-.game-hand-row-top .game-answer-card.game-image-card {
-  padding-bottom: 6px;
-}
-.game-hand.game-image-hand .game-hand-row-top {
-  margin-bottom: -30px;
-}
 .game-hand.game-image-hand .game-answer-card.game-image-card:hover:not(:disabled) {
-  transform: translateY(-38px) scale(1.14);
+  transform: translateY(-8px) scale(1.05);
 }
 
 /* 試玩歷史紀錄清單 */
@@ -1707,7 +1700,57 @@ input[type="color"] {
   }
 }
 
-/* ---------- 卡包模式標籤（一般 general / 圖片 image） ---------- */
+/* ---------- 卡包分類篩選列（全部 / 一般 / 圖片 / 動圖） ---------- */
+
+.mode-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.mode-filter-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mode-filter-bar button:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.mode-filter-bar button[aria-selected="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.mode-filter-bar button[aria-selected="true"] .badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+.mode-filter-bar .badge {
+  font-size: 0.72rem;
+  padding: 0 6px;
+  min-width: 18px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--text);
+}
+.pack-list-empty {
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+/* ---------- 卡包模式標籤（一般 general / 圖片 image / 動圖 gif） ---------- */
 
 .pack-mode-badge {
   display: inline-flex;
@@ -1725,10 +1768,20 @@ input[type="color"] {
   color: #92400e;
   border-color: #f59e0b;
 }
+.pack-mode-badge.gif {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border-color: #a855f7;
+}
 :root[data-theme="dark"] .pack-mode-badge.image {
   background: #451a03;
   color: #fde68a;
   border-color: #d97706;
+}
+:root[data-theme="dark"] .pack-mode-badge.gif {
+  background: #3b0764;
+  color: #e9d5ff;
+  border-color: #9333ea;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .pack-mode-badge.image {
@@ -1736,15 +1789,49 @@ input[type="color"] {
     color: #fde68a;
     border-color: #d97706;
   }
+  :root:not([data-theme="light"]) .pack-mode-badge.gif {
+    background: #3b0764;
+    color: #e9d5ff;
+    border-color: #9333ea;
+  }
 }
-.pack-sub .tag.mode-tag {
+.pack-sub .tag.mode-tag,
+.workshop-title .tag.mode-tag {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 700;
 }
-.pack-sub .tag.mode-tag.image {
+.pack-sub .tag.mode-tag.image,
+.workshop-title .tag.mode-tag.image {
   background: #fef3c7;
   color: #92400e;
+}
+.pack-sub .tag.mode-tag.gif,
+.workshop-title .tag.mode-tag.gif {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+:root[data-theme="dark"] .pack-sub .tag.mode-tag.image,
+:root[data-theme="dark"] .workshop-title .tag.mode-tag.image {
+  background: #451a03;
+  color: #fde68a;
+}
+:root[data-theme="dark"] .pack-sub .tag.mode-tag.gif,
+:root[data-theme="dark"] .workshop-title .tag.mode-tag.gif {
+  background: #3b0764;
+  color: #e9d5ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pack-sub .tag.mode-tag.image,
+  :root:not([data-theme="light"]) .workshop-title .tag.mode-tag.image {
+    background: #451a03;
+    color: #fde68a;
+  }
+  :root:not([data-theme="light"]) .pack-sub .tag.mode-tag.gif,
+  :root:not([data-theme="light"]) .workshop-title .tag.mode-tag.gif {
+    background: #3b0764;
+    color: #e9d5ff;
+  }
 }
 .mode-choice-group {
   flex-direction: column;

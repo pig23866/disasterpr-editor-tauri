@@ -318,11 +318,11 @@ export function canSubmitRound(round) {
 /**
  * 將多個同模式卡包合併為單一可試玩虛擬卡包（自動去重，不修改原卡包）。
  * @param {object[]} packs
- * @param {'text'|'image'} mode
+ * @param {'text'|'image'|'gif'} mode
  */
 export function combinePlayablePacks(packs, mode = 'text') {
   const list = Array.isArray(packs) ? packs.filter(Boolean) : [];
-  if (mode === 'image') {
+  if (mode === 'image' || mode === 'gif') {
     const seenQ = new Set();
     const seenA = new Set();
     const imageQuestions = [];
@@ -342,8 +342,8 @@ export function combinePlayablePacks(packs, mode = 'text') {
       }
     }
     return {
-      mode: 'image',
-      label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個圖片卡包`,
+      mode: mode === 'gif' ? 'gif' : 'image',
+      label: list.length === 1 ? (list[0].label ?? '') : `${list.length} 個${mode === 'gif' ? '動圖' : '圖片'}卡包`,
       questions: [],
       answers: [],
       imageQuestions,
@@ -382,14 +382,15 @@ export function combinePlayablePacks(packs, mode = 'text') {
 /**
  * 依據目前試玩選擇的卡包組合產生穩定的儲存鍵。
  * 單一卡包沿用原本的 entryId，完全相容既有歷史紀錄與暫存。
- * @param {'text'|'image'} mode
+ * @param {'text'|'image'|'gif'} mode
  * @param {string[]} entryIds
  */
 export function gameSelectionKey(mode, entryIds) {
   const unique = [...new Set((entryIds ?? []).filter(Boolean))].sort();
   if (unique.length === 1) return unique[0];
   if (unique.length === 0) return '';
-  return `combo:${mode === 'image' ? 'image' : 'text'}:${unique.join(',')}`;
+  const tag = mode === 'gif' ? 'gif' : (mode === 'image' ? 'image' : 'text');
+  return `combo:${tag}:${unique.join(',')}`;
 }
 
 /**
