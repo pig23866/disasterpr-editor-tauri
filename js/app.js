@@ -4205,6 +4205,8 @@ function openGameView() {
     return;
   }
   state.view = 'game';
+  document.body.classList.add('is-game-view');
+  document.querySelector('.topbar')?.classList.remove('topbar-hidden');
   document.querySelector('.layout').hidden = true;
   document.querySelector('.footer').hidden = true;
   $('game-view').hidden = false;
@@ -4222,6 +4224,8 @@ function closeGameView() {
   closeGamePackPopover();
   state.gameHoverHandIndex = null;
   state.view = 'editor';
+  document.body.classList.remove('is-game-view');
+  document.querySelector('.topbar')?.classList.remove('topbar-hidden');
   $('game-view').hidden = true;
   document.querySelector('.layout').hidden = false;
   document.querySelector('.footer').hidden = false;
@@ -4735,8 +4739,22 @@ function renderGameView() {
     });
   }
 
-  // 雙排手牌：超過 5 張時上排放 5 張、下排最多 6 張；5 張以內直接靠底排
-  if (cardNodes.length > 5) {
+  // 手機窄螢幕：單頁 2 + 3×3（共 11 張，免滑動）；桌面寬螢幕：雙排 5 + 6
+  const isMobilePlay = window.matchMedia('(max-width: 720px)').matches;
+  if (isMobilePlay) {
+    if (cardNodes.length > 9) {
+      const topCount = cardNodes.length - 9;
+      handTop.hidden = false;
+      handBottom.hidden = false;
+      handTop.replaceChildren(...cardNodes.slice(0, topCount));
+      handBottom.replaceChildren(...cardNodes.slice(topCount));
+    } else {
+      handTop.hidden = true;
+      handTop.replaceChildren();
+      handBottom.hidden = cardNodes.length === 0;
+      handBottom.replaceChildren(...cardNodes);
+    }
+  } else if (cardNodes.length > 5) {
     handTop.hidden = false;
     handBottom.hidden = false;
     handTop.replaceChildren(...cardNodes.slice(0, 5));
@@ -5368,6 +5386,7 @@ async function init() {
   bindHistoryShortcuts();
 
   initDesktop();
+  bindMobileTopbarAutoHide();
   (window.tauriAppInfo ?? desktop?.info)?.()
     .then((info) => {
       if (info?.version) document.body.dataset.version = info.version;
@@ -5380,6 +5399,46 @@ async function init() {
   selectTab('questions');
   renderAll();
   saveNow();
+}
+
+function bindMobileTopbarAutoHide() {
+  const topbar = document.querySelector('.topbar');
+  if (!topbar) return;
+  const mq = window.matchMedia('(max-width: 720px)');
+  let lastY = window.scrollY || 0;
+  let ticking = false;
+
+  const update = () => {
+    ticking = false;
+    if (!mq.matches || state.view !== 'editor') {
+      topbar.classList.remove('topbar-hidden');
+      lastY = window.scrollY || 0;
+      return;
+    }
+    const y = Math.max(0, window.scrollY || 0);
+    if (y <= 24) {
+      topbar.classList.remove('topbar-hidden');
+    } else if (y - lastY > 8 && y > 64) {
+      topbar.classList.add('topbar-hidden');
+    } else if (lastY - y > 8) {
+      topbar.classList.remove('topbar-hidden');
+    }
+    lastY = y;
+  };
+
+  window.addEventListener('scroll', () => {
+    if (!ticking) {
+      ticking = true;
+      requestAnimationFrame(update);
+    }
+  }, { passive: true });
+
+  const onMqChange = () => {
+    if (!mq.matches) topbar.classList.remove('topbar-hidden');
+    if (state.view === 'game') renderGameView();
+  };
+  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMqChange);
+  else if (typeof mq.addListener === 'function') mq.addListener(onMqChange);
 }
 
 init();
