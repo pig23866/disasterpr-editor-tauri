@@ -1066,16 +1066,27 @@ export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {
   const mctx = measureCanvas.getContext('2d');
   mctx.font = `700 ${fontSize}px ${fontFamily}`;
 
-  // 組裝字元 token 清單，支援題目段落與彩色答案底線／深色襯底
+  // 組裝字元 token 清單，支援題目段落與單色／多色答案底線／深色襯底
   const segments = [];
+  const pushAnswerSegments = (rawAns) => {
+    const parsed = parseColoredText(rawAns ?? '＿＿');
+    const segs = parsed.segments.filter((s) => s.text.length > 0);
+    if (!segs.length) {
+      segments.push({ text: ' ＿＿ ', isAnswer: true, color: null });
+      return;
+    }
+    segments.push({ text: ' ', isAnswer: true, color: segs[0].color });
+    for (const s of segs) {
+      segments.push({ text: s.text, isAnswer: true, color: s.color });
+    }
+    segments.push({ text: ' ', isAnswer: true, color: segs[segs.length - 1].color });
+  };
   const q = record.question ?? { segmentA: '', segmentB: '', segmentC: '' };
-  const ans0 = parseColoredText(record.answers?.[0] ?? '＿＿');
   segments.push({ text: q.segmentA ?? '', isAnswer: false, color: null });
-  segments.push({ text: ` ${ans0.text} `, isAnswer: true, color: ans0.color });
+  pushAnswerSegments(record.answers?.[0] ?? '＿＿');
   segments.push({ text: q.segmentB ?? '', isAnswer: false, color: null });
   if (questionBlankCount(q) === 2 && (record.answers?.length ?? 0) > 1) {
-    const ans1 = parseColoredText(record.answers[1] ?? '＿＿');
-    segments.push({ text: ` ${ans1.text} `, isAnswer: true, color: ans1.color });
+    pushAnswerSegments(record.answers[1] ?? '＿＿');
     segments.push({ text: q.segmentC ?? '', isAnswer: false, color: null });
   }
 

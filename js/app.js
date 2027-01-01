@@ -711,6 +711,37 @@ function questionRow(q, i) {
   );
 }
 
+function applyAnswerColorSwatch(textInput, parsed) {
+  if (!textInput) return;
+  if (!parsed?.colors?.length) {
+    textInput.style.borderLeft = '';
+    textInput.style.backgroundImage = '';
+    textInput.style.backgroundSize = '';
+    textInput.style.backgroundRepeat = '';
+    textInput.style.paddingLeft = '';
+    return;
+  }
+  if (parsed.colors.length === 1) {
+    textInput.style.backgroundImage = '';
+    textInput.style.backgroundSize = '';
+    textInput.style.backgroundRepeat = '';
+    textInput.style.paddingLeft = '';
+    textInput.style.borderLeft = `6px solid ${parsed.colors[0]}`;
+    return;
+  }
+  textInput.style.borderLeft = '';
+  textInput.style.backgroundImage = `linear-gradient(to bottom, ${parsed.colors.join(', ')})`;
+  textInput.style.backgroundSize = '6px 100%';
+  textInput.style.backgroundRepeat = 'no-repeat';
+  textInput.style.paddingLeft = '14px';
+}
+
+function answerColorTitle(parsed) {
+  if (!parsed?.hasColor) return '設定答案文字顏色（<color=#RRGGBB>）';
+  if (parsed.colors.length > 1) return `目前為多色文字：${parsed.colors.join('、')}（按一下改為單色）`;
+  return `目前文字顏色 ${parsed.color}（按一下修改）`;
+}
+
 function answerRow(a, i) {
   const selecting = state.selectionMode.answers;
   const selected = state.selectedIndices.answers.has(i);
@@ -718,19 +749,19 @@ function answerRow(a, i) {
   const colorInput = el('input', {
     type: 'color',
     class: 'ans-color',
-    value: parsed.color || '#ffffff',
+    value: (parsed.color && parsed.color.length === 7) ? parsed.color : '#ffffff',
     disabled: selecting,
-    title: parsed.color ? `目前文字顏色 ${parsed.color}（按一下修改）` : '設定答案文字顏色（<#RRGGBB>）',
+    title: answerColorTitle(parsed),
     'aria-label': `第 ${i + 1} 個答案文字顏色`,
     dataset: { role: 'answer-color' },
   });
   const clearColorBtn = el('button', {
     type: 'button',
     class: 'color-clear ans-color-clear',
-    title: '移除顏色標籤',
+    title: '移除所有顏色標籤',
     'aria-label': `移除第 ${i + 1} 個答案顏色`,
     textContent: '✕',
-    hidden: selecting || !parsed.color,
+    hidden: selecting || !parsed.hasColor,
   });
   const textInput = el('input', {
     type: 'text',
@@ -739,7 +770,7 @@ function answerRow(a, i) {
     'aria-label': `第 ${i + 1} 個答案`,
     dataset: { role: 'answer-text' },
   });
-  if (parsed.color) textInput.style.borderLeft = `6px solid ${parsed.color}`;
+  applyAnswerColorSwatch(textInput, parsed);
 
   const controls = el('div', { class: 'answer-item-controls' }, colorInput, clearColorBtn, textInput);
   const actionControl = selecting
@@ -1626,11 +1657,11 @@ function syncAnswerRowColorUI(row, rawValue) {
   const clearBtn = row.querySelector('.ans-color-clear');
   const textInput = row.querySelector('input[data-role="answer-text"]');
   if (colorInput) {
-    colorInput.value = parsed.color || '#ffffff';
-    colorInput.title = parsed.color ? `目前文字顏色 ${parsed.color}（按一下修改）` : '設定答案文字顏色（<#RRGGBB>）';
+    colorInput.value = (parsed.color && parsed.color.length === 7) ? parsed.color : '#ffffff';
+    colorInput.title = answerColorTitle(parsed);
   }
-  if (clearBtn) clearBtn.hidden = state.selectionMode.answers || !parsed.color;
-  if (textInput) textInput.style.borderLeft = parsed.color ? `6px solid ${parsed.color}` : '';
+  if (clearBtn) clearBtn.hidden = state.selectionMode.answers || !parsed.hasColor;
+  applyAnswerColorSwatch(textInput, parsed);
 }
 
 function toggleBatchRowSelection(kind, index) {
@@ -1910,8 +1941,8 @@ function updateSmartQuestionPreview() {
 function updateAddAnswerPreview() {
   const raw = $('add-answer-input').value;
   const parsed = parseColoredText(raw);
-  $('add-answer-color').value = parsed.color || '#ffffff';
-  $('add-answer-color-clear').hidden = !parsed.color;
+  $('add-answer-color').value = (parsed.color && parsed.color.length === 7) ? parsed.color : '#ffffff';
+  $('add-answer-color-clear').hidden = !parsed.hasColor;
 
   const box = $('add-answer-preview');
   if (!raw.trim()) {
@@ -1925,14 +1956,14 @@ function updateAddAnswerPreview() {
     box.replaceChildren(el('div', { class: 'preview-status err', textContent: `⚠ ${errs.join('；')}` }));
     return;
   }
-  const chipSpan = el('span', { textContent: parsed.text.trim() });
-  if (parsed.color) chipSpan.style.color = parsed.color;
-  const chip = el('div', { class: 'preview-answer-chip' }, chipSpan);
+  const chip = el('div', { class: 'preview-answer-chip' }, renderColoredSpan(raw.trim()));
 
   const isDup = state.pack.answers.some((a) => answerKey(a) === answerKey(raw));
   const isLong = parsed.text.trim().length > 50;
   let statusClass = 'ok';
-  let statusText = parsed.color ? `✓ 格式正確（文字顏色 ${parsed.color}）` : '✓ 格式正確';
+  let statusText = parsed.colors.length > 1
+    ? `✓ 格式正確（多色文字：${parsed.colors.join('、')}）`
+    : (parsed.color ? `✓ 格式正確（文字顏色 ${parsed.color}）` : '✓ 格式正確');
   if (isDup) {
     statusClass = 'warn';
     statusText = '⚠ 此答案已存在於目前卡包中';
@@ -2038,7 +2069,26 @@ function bindAddForms() {
   const aColorClear = $('add-answer-color-clear');
 
   aColor.addEventListener('input', () => {
-    aInput.value = formatColoredText(aInput.value, aColor.value);
+    const start = aInput.selectionStart ?? 0;
+    const end = aInput.selectionEnd ?? 0;
+    const hex = String(aColor.value || '').trim().toUpperCase();
+    if (start < end && /^#[0-9A-F]{6}$/.test(hex)) {
+      const before = aInput.value.slice(0, start);
+      const selected = aInput.value.slice(start, end);
+      const after = aInput.value.slice(end);
+      const tag = `<color=${hex}>`;
+      const prevParsed = parseColoredText(before);
+      const restore = after
+        ? (prevParsed.segments[prevParsed.segments.length - 1]?.color
+            ? `<color=${prevParsed.segments[prevParsed.segments.length - 1].color}>`
+            : '</color>')
+        : '';
+      aInput.value = `${before}${tag}${selected}${restore}${after}`;
+      const newStart = start + tag.length;
+      aInput.setSelectionRange(newStart, newStart + selected.length);
+    } else {
+      aInput.value = formatColoredText(aInput.value, hex);
+    }
     updateAddAnswerPreview();
   });
   aColorClear.addEventListener('click', () => {
@@ -4748,9 +4798,20 @@ function renderGamePackButton() {
 
 function renderColoredSpan(raw, className = '') {
   const parsed = parseColoredText(raw);
-  const span = el('span', { class: className, textContent: parsed.text });
-  if (parsed.color) span.style.color = parsed.color;
-  return span;
+  const segs = parsed.segments.filter((s) => s.text.length > 0);
+  if (segs.length <= 1) {
+    const seg = segs[0] ?? { text: parsed.text, color: parsed.color };
+    const span = el('span', { class: className, textContent: seg.text });
+    if (seg.color) span.style.color = seg.color;
+    return span;
+  }
+  const container = el('span', { class: className });
+  for (const seg of segs) {
+    const part = el('span', { textContent: seg.text });
+    if (seg.color) part.style.color = seg.color;
+    container.append(part);
+  }
+  return container;
 }
 
 function renderFilledQuestionNodes(question, answers, { isPreview = false } = {}) {
@@ -4782,9 +4843,7 @@ function renderFilledQuestionNodes(question, answers, { isPreview = false } = {}
 
 function createSlotElement(answer, slotIndex, isActive, isSubmitted, justPlaced = false) {
   if (answer !== null && answer !== undefined) {
-    const parsed = parseColoredText(answer);
-    const span = el('span', { textContent: parsed.text });
-    if (parsed.color) span.style.color = parsed.color;
+    const span = renderColoredSpan(answer);
     const node = el('button', {
       type: 'button',
       class: `game-slot filled${isSubmitted ? '' : ' removable'}${justPlaced ? ' just-placed' : ''}`,
@@ -5318,8 +5377,7 @@ function renderGameView() {
     cardNodes = hand.map((ans, idx) => {
       const parsed = parseColoredText(ans);
       const lenCls = parsed.text.length > 64 ? ' is-very-long' : (parsed.text.length > 28 ? ' is-long' : '');
-      const span = el('span', { class: 'game-card-text', textContent: parsed.text });
-      if (parsed.color) span.style.color = parsed.color;
+      const span = renderColoredSpan(ans, 'game-card-text');
       const cardBtn = el('button', {
         type: 'button',
         class: `game-answer-card${lenCls}${shouldAnimateDeal ? ' dealing' : ''}`,
@@ -5409,16 +5467,10 @@ function renderPlayHistoryModal() {
       const q = rec.question ?? { segmentA: '', segmentB: '', segmentC: '' };
       const sentence = el('div', { class: 'play-history-sentence' });
       if (q.segmentA) sentence.append(el('span', { textContent: q.segmentA }));
-      const a0 = parseColoredText(rec.answers?.[0] ?? '');
-      const chip0 = el('span', { class: 'play-history-ans', textContent: a0.text });
-      if (a0.color) chip0.style.color = a0.color;
-      sentence.append(chip0);
+      sentence.append(renderColoredSpan(rec.answers?.[0] ?? '', 'play-history-ans'));
       if (q.segmentB) sentence.append(el('span', { textContent: q.segmentB }));
       if (questionBlankCount(q) === 2 && (rec.answers?.length ?? 0) > 1) {
-        const a1 = parseColoredText(rec.answers[1] ?? '');
-        const chip1 = el('span', { class: 'play-history-ans', textContent: a1.text });
-        if (a1.color) chip1.style.color = a1.color;
-        sentence.append(chip1);
+        sentence.append(renderColoredSpan(rec.answers[1] ?? '', 'play-history-ans'));
         if (q.segmentC) sentence.append(el('span', { textContent: q.segmentC }));
       }
       body = sentence;

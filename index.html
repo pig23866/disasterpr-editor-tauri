@@ -197,10 +197,10 @@
     <section class="card panel" id="panel-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
       <form class="add-bar add-answer-bar" id="add-answer-form" autocomplete="off">
         <div class="color-picker-wrap">
-          <input type="color" id="add-answer-color" value="#ffffff" title="選擇答案文字顏色（自動加上 <#RRGGBB>）" aria-label="新答案文字顏色">
+          <input type="color" id="add-answer-color" value="#ffffff" title="選擇答案文字顏色（自動加上 <color=#RRGGBB>；反白局部文字可設多色）" aria-label="新答案文字顏色">
           <button type="button" id="add-answer-color-clear" class="color-clear" title="清除文字顏色" aria-label="清除新答案顏色" hidden>✕</button>
         </div>
-        <input name="answer" id="add-answer-input" type="text" placeholder="輸入答案後按 Enter（可點左側選色器設定文字顏色）" aria-label="新答案">
+        <input name="answer" id="add-answer-input" type="text" placeholder="輸入答案後按 Enter（支援 <color=#RRGGBB> 多色文字）" aria-label="新答案">
         <button type="submit" class="primary">新增答案</button>
       </form>
       <div class="live-preview" id="add-answer-preview" hidden></div>

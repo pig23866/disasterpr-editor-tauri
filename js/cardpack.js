@@ -572,26 +572,116 @@ export function isBlank(s) {
   return typeof s !== 'string' || s.trim().length === 0;
 }
 
-export const COLOR_TAG_RE = /^<#([0-9A-Fa-f]{6})>(.*)$/s;
+const UNITY_NAMED_COLORS = {
+  black: '#000000',
+  blue: '#0000FF',
+  cyan: '#00FFFF',
+  aqua: '#00FFFF',
+  green: '#008000',
+  grey: '#808080',
+  gray: '#808080',
+  lightblue: '#ADD8E6',
+  lime: '#00FF00',
+  magenta: '#FF00FF',
+  fuchsia: '#FF00FF',
+  maroon: '#800000',
+  navy: '#000080',
+  olive: '#808000',
+  orange: '#FFA500',
+  purple: '#800080',
+  red: '#FF0000',
+  silver: '#C0C0C0',
+  teal: '#008080',
+  white: '#FFFFFF',
+  yellow: '#FFFF00',
+};
+
+function normalizeColorToken(val) {
+  const s = String(val ?? '').trim();
+  if (!s) return null;
+  if (s.startsWith('#')) {
+    const hex = s.slice(1);
+    if (/^[0-9A-Fa-f]{6}$/.test(hex) || /^[0-9A-Fa-f]{8}$/.test(hex)) {
+      return `#${hex.toUpperCase()}`;
+    }
+    if (/^[0-9A-Fa-f]{3}$/.test(hex)) {
+      return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`.toUpperCase();
+    }
+    return null;
+  }
+  return UNITY_NAMED_COLORS[s.toLowerCase()] ?? null;
+}
+
+export const COLOR_TAG_RE = /<color=([^>\s]+)>|<\/color>|<#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})>/gi;
 
 /**
- * 解析答案中的開頭顏色標籤（例如 `<#FF5500>答案文字`）。
+ * 解析答案中的 Unity Rich Text 顏色標籤（支援多段 `<color=#RRGGBB>`、`</color>` 與舊式 `<#RRGGBB>`）。
+ * 例如：`<color=#FF0000>L<color=#FFFF00>G<color=#00FF00>B<color=#0000FF>T`
  * @param {string} rawText
- * @returns {{color: string|null, text: string}}
+ * @returns {{color: string|null, colors: string[], hasColor: boolean, text: string, segments: Array<{text: string, color: string|null}>}}
  */
 export function parseColoredText(rawText) {
   const str = String(rawText ?? '');
-  const match = str.match(COLOR_TAG_RE);
-  if (match) {
-    return { color: `#${match[1].toUpperCase()}`, text: match[2] };
+  const segments = [];
+  const stack = [];
+  let hasColor = false;
+  let lastIndex = 0;
+
+  const pushText = (chunk) => {
+    if (!chunk) return;
+    const currentColor = stack.length ? stack[stack.length - 1] : null;
+    const prev = segments[segments.length - 1];
+    if (prev && prev.color === currentColor) {
+      prev.text += chunk;
+    } else {
+      segments.push({ text: chunk, color: currentColor });
+    }
+  };
+
+  COLOR_TAG_RE.lastIndex = 0;
+  let match;
+  while ((match = COLOR_TAG_RE.exec(str)) !== null) {
+    const full = match[0];
+    const isClose = full.toLowerCase() === '</color>';
+    let nextColor = null;
+    if (!isClose) {
+      const token = match[1] !== undefined ? match[1] : `#${match[2]}`;
+      nextColor = normalizeColorToken(token);
+      if (!nextColor) {
+        // 不合法的顏色名稱或色碼：視為普通文字
+        continue;
+      }
+    }
+    pushText(str.slice(lastIndex, match.index));
+    lastIndex = match.index + full.length;
+    hasColor = true;
+    if (isClose) {
+      if (stack.length > 0) stack.pop();
+    } else {
+      stack.push(nextColor);
+    }
   }
-  return { color: null, text: str };
+  pushText(str.slice(lastIndex));
+
+  const text = segments.map((s) => s.text).join('');
+  const colors = [];
+  for (const s of segments) {
+    if (s.color && !colors.includes(s.color)) colors.push(s.color);
+  }
+  const color = colors[0] ?? (stack.length ? stack[0] : null);
+  return {
+    color,
+    colors,
+    hasColor,
+    text,
+    segments: segments.length ? segments : [{ text: '', color: null }],
+  };
 }
 
 /**
- * 為文字加上或移除 `<#RRGGBB>` 顏色標籤。
- * @param {string} rawText 原始文字（若已有顏色標籤會先拆開再替換）
- * @param {string|null} color `#RRGGBB` 或 null（移除顏色）
+ * 為文字加上或移除 `<color=#RRGGBB>` 顏色標籤。
+ * @param {string} rawText 原始文字（若已有顏色標籤會先清除再套用）
+ * @param {string|null} color `#RRGGBB` 或 null（移除所有顏色標籤）
  * @returns {string}
  */
 export function formatColoredText(rawText, color) {
@@ -599,7 +689,7 @@ export function formatColoredText(rawText, color) {
   if (!color) return text;
   const cleaned = String(color).trim().replace(/^#/, '');
   if (!/^[0-9A-Fa-f]{6}$/.test(cleaned)) return text;
-  return `<#${cleaned.toUpperCase()}>${text}`;
+  return `<color=#${cleaned.toUpperCase()}>${text}`;
 }
 
 /**
@@ -611,7 +701,7 @@ export function validateAnswer(answer) {
   if (answer.length === 0) return ['答案不能是空的'];
   if (isWhitespaceOnly(answer)) return ['答案不能只有空格'];
   const parsed = parseColoredText(answer);
-  if (parsed.color !== null) {
+  if (parsed.hasColor) {
     if (parsed.text.length === 0) return ['答案在顏色標籤後不能沒有文字'];
     if (isWhitespaceOnly(parsed.text)) return ['答案在顏色標籤後不能只有空格'];
   }
@@ -1546,12 +1636,16 @@ export function packToHtmlPreview(pack) {
   }).join('\n');
 
   const answerCards = answers.map((ans, idx) => {
-    const { color, text } = parseColoredText(ans);
-    const safeColor = color && /^#[0-9A-F]{6}$/i.test(color) ? color : null;
-    const styleAttr = safeColor ? ` style="color: ${safeColor}"` : '';
-    return `      <div class="card a-card" data-search="${escapeHtml(text.toLowerCase())}">
+    const parsed = parseColoredText(ans);
+    const bodyHtml = parsed.segments.map((seg) => {
+      const safeColor = seg.color && /^#[0-9A-F]{6,8}$/i.test(seg.color) ? seg.color : null;
+      return safeColor
+        ? `<span style="color: ${safeColor}">${escapeHtml(seg.text)}</span>`
+        : escapeHtml(seg.text);
+    }).join('');
+    return `      <div class="card a-card" data-search="${escapeHtml(parsed.text.toLowerCase())}">
         <span class="card-no">#${idx + 1}</span>
-        <span${styleAttr}>${escapeHtml(text)}</span>
+        <span>${bodyHtml}</span>
       </div>`;
   }).join('\n');
 
