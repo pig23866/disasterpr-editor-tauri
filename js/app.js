@@ -301,12 +301,13 @@ async function updateStorageMeter() {
   meter.hidden = false;
   const info = await storage.getUsageInfo();
   const fill = $('storage-fill');
+  const bar = $('storage-progressbar');
   if (info.backend === 'tauri') {
-    $('storage-text').textContent = `本機檔案：${formatBytesMB(info.usage)}（無上限）`;
-    meter.title = info.dir ? `資料儲存於本機資料夾：${info.dir}` : '資料儲存於本機檔案（無 5 MB 上限）';
-    fill.style.width = info.usage > 0 ? '8%' : '0%';
-    fill.classList.remove('danger', 'warn');
-    $('storage-progressbar').setAttribute('aria-valuenow', '0');
+    $('storage-text').textContent = formatBytesMB(info.usage);
+    meter.title = info.dir
+      ? `本機檔案儲存（無上限）：${info.dir}`
+      : '本機檔案儲存（無 5 MB 上限）';
+    bar.hidden = true;
     return;
   }
   if (info.backend === 'indexeddb') {
@@ -318,15 +319,14 @@ async function updateStorageMeter() {
       const ratio = info.usage / info.limit;
       const pct = Math.min(100, Math.round(ratio * 100));
       $('storage-text').textContent = `${usedText} / ${limitText}`;
+      bar.hidden = false;
       fill.style.width = `${Math.max(info.usage > 0 ? 2 : 0, Math.min(100, ratio * 100))}%`;
       fill.classList.toggle('danger', ratio > 0.9);
       fill.classList.toggle('warn', ratio > 0.7 && ratio <= 0.9);
-      $('storage-progressbar').setAttribute('aria-valuenow', String(pct));
+      bar.setAttribute('aria-valuenow', String(pct));
     } else {
-      $('storage-text').textContent = `IndexedDB：${usedText}`;
-      fill.style.width = info.usage > 0 ? '8%' : '0%';
-      fill.classList.remove('danger', 'warn');
-      $('storage-progressbar').setAttribute('aria-valuenow', '0');
+      $('storage-text').textContent = usedText;
+      bar.hidden = true;
     }
     meter.title = '資料儲存於瀏覽器 IndexedDB（無 5 MB 上限）';
     return;
@@ -336,10 +336,11 @@ async function updateStorageMeter() {
   const pct = Math.min(100, Math.round(ratio * 100));
   $('storage-text').textContent = `${formatBytesMB(info.usage)} / ${(limit / 1024 / 1024).toFixed(0)} MB`;
   meter.title = '瀏覽器 Local Storage 儲存空間使用量（上限約 5 MB）';
+  bar.hidden = false;
   fill.style.width = `${Math.min(100, ratio * 100)}%`;
   fill.classList.toggle('danger', ratio > 0.9);
   fill.classList.toggle('warn', ratio > 0.7 && ratio <= 0.9);
-  $('storage-progressbar').setAttribute('aria-valuenow', String(pct));
+  bar.setAttribute('aria-valuenow', String(pct));
 }
 
 function setSaveStatus(status) {
