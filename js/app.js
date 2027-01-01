@@ -4195,7 +4195,7 @@ function confirmWorkshopCopy() {
 
 /**
  * 桌面版：把設定檔內容寫回原檔案（saveAs 為 true 或沒有來源路徑時另存新檔）。
- * 主程序會以系統對話框確認、偵測檔案是否被遊戲改過，並在覆寫前備份原檔。
+ * 主程序會自動讀取硬碟最新設定檔並只合併卡包欄位（保留遊戲設定、統計與工作坊狀態），並在覆寫前備份原檔。
  * @returns {Promise<boolean>} 是否已儲存
  */
 async function desktopSave(text, { saveAs = false } = {}) {
@@ -4211,14 +4211,17 @@ async function desktopSave(text, { saveAs = false } = {}) {
     return false;
   }
   if (!result?.saved) return false;
-  // 儲存後以寫入的內容作為新的基準，之後的輸出與「重新讀取」都以這個檔案為準
+  // 儲存後以實際寫入（含合併後最新設定／統計）的內容作為新的基準
+  const savedText = typeof result.text === 'string' ? result.text : text;
   try {
-    state.settings.doc = parseSettings(text);
-  } catch { /* 內容由 buildSettings 產生，主程序也驗證過，理論上不會失敗 */ }
+    state.settings.doc = parseSettings(savedText);
+  } catch { /* 內容由 buildSettings／後端合併產生，理論上不會失敗 */ }
   Object.assign(state.settings, { filePath: result.path, fileName: result.name, mtimeMs: result.mtimeMs });
   saveSettingsState();
   if ($('dlg-settings').open) renderSettings();
-  const message = `已儲存到「${result.name}」` + (result.backupPath ? '，原本的檔案已備份' : '') +
+  const message = `已儲存到「${result.name}」` +
+    (result.merged ? '（已保留最新遊戲設定與統計）' : '') +
+    (result.backupPath ? '，原檔已備份' : '') +
     '。遊戲要重新啟動才會讀取新的設定檔';
   toast(message, result.backupPath
     ? { label: '顯示備份', run: () => desktop.revealSettings(result.backupPath) }

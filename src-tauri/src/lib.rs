@@ -504,22 +504,16 @@ fn desktop_save(
             return Err("設定檔路徑不正確".into());
         }
 
-        let cur_mtime = file_mtime_ms(&path);
-        let changed = match (cur_mtime, expected_mtime_ms) {
-            (Some(cur), Some(exp)) => (cur - exp).abs() > 1.0,
-            _ => false,
-        };
-
+        let exists = path.is_file();
         let bdir = backup_dir(&app)?;
         let mut detail = format!("{file}\n\n");
-        if cur_mtime.is_none() {
+        if exists {
+            detail.push_str("只會更新卡包相關欄位，遊戲的其他設定、統計與工作坊狀態會自動保留最新內容。\n\n");
+        } else {
             detail.push_str("這個位置目前沒有檔案，將會建立新的設定檔。\n\n");
         }
-        if changed {
-            detail.push_str("⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。\n\n");
-        }
-        detail.push_str("請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。");
-        if cur_mtime.is_some() {
+        detail.push_str("請先關閉遊戲：遊戲執行中可能不會重新讀取，或是在關閉遊戲時把檔案寫回去。");
+        if exists {
             detail.push_str(&format!("\n原本的檔案會先備份到：{}", bdir.display()));
         }
 
@@ -527,7 +521,7 @@ fn desktop_save(
             .dialog()
             .message(detail)
             .title("儲存設定檔")
-            .kind(if changed { MessageDialogKind::Warning } else { MessageDialogKind::Info })
+            .kind(MessageDialogKind::Info)
             .buttons(MessageDialogButtons::OkCancelCustom("儲存".into(), "取消".into()))
             .blocking_show();
 
@@ -538,6 +532,8 @@ fn desktop_save(
                 name: String::new(),
                 mtime_ms: 0.0,
                 backup_path: None,
+                merged: false,
+                text: None,
             });
         }
 
@@ -594,6 +590,8 @@ fn desktop_save_as(
                 name: String::new(),
                 mtime_ms: 0.0,
                 backup_path: None,
+                merged: false,
+                text: None,
             });
         };
 
