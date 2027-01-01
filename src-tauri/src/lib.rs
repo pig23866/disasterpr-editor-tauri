@@ -26,6 +26,143 @@ const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/pig23866/disaste
 struct AppState {
     allowed_files: Mutex<HashSet<PathBuf>>,
     workshop_items: Mutex<HashMap<String, PathBuf>>,
+    #[cfg(desktop)]
+    window_state: Mutex<Option<WindowState>>,
+}
+
+#[cfg(desktop)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct WindowState {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    #[serde(default)]
+    maximized: bool,
+}
+
+#[cfg(desktop)]
+fn window_state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("window-state.json"))
+}
+
+#[cfg(desktop)]
+fn load_window_state(app: &AppHandle) -> Option<WindowState> {
+    let p = window_state_path(app).ok()?;
+    let text = fs::read_to_string(p).ok()?;
+    let ws: WindowState = serde_json::from_str(&text).ok()?;
+    if ws.width < 360 || ws.height < 480 {
+        return None;
+    }
+    Some(ws)
+}
+
+#[cfg(desktop)]
+fn save_window_state(app: &AppHandle, ws: &WindowState) {
+    let Ok(p) = window_state_path(app) else { return };
+    let Some(parent) = p.parent() else { return };
+    let _ = fs::create_dir_all(parent);
+    let Ok(body) = serde_json::to_string_pretty(ws) else { return };
+    let tmp = p.with_extension("json.tmp");
+    if fs::write(&tmp, body.as_bytes()).is_ok() {
+        if fs::rename(&tmp, &p).is_err() {
+            if p.exists() {
+                let _ = fs::remove_file(&p);
+            }
+            if fs::rename(&tmp, &p).is_err() {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn is_window_rect_on_screen(window: &tauri::WebviewWindow, ws: &WindowState) -> bool {
+    let Ok(monitors) = window.available_monitors() else { return false };
+    if monitors.is_empty() {
+        return false;
+    }
+    let wx1 = ws.x as i64;
+    let wy1 = ws.y as i64;
+    let wx2 = wx1 + ws.width as i64;
+    let wy2 = wy1 + ws.height as i64;
+    monitors.iter().any(|m| {
+        let mp = m.position();
+        let ms = m.size();
+        let mx1 = mp.x as i64;
+        let my1 = mp.y as i64;
+        let mx2 = mx1 + ms.width as i64;
+        let my2 = my1 + ms.height as i64;
+        // 至少有 100×80 像素落在某個螢幕內，避免視窗跑出畫面外或螢幕拔除後找不到
+        let overlap_w = wx2.min(mx2) - wx1.max(mx1);
+        let overlap_h = wy2.min(my2) - wy1.max(my1);
+        overlap_w >= 100 && overlap_h >= 80
+    })
+}
+
+#[cfg(desktop)]
+fn capture_window_state(window: &tauri::WebviewWindow, app_state: &AppState) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let Ok(mut guard) = app_state.window_state.lock() else { return };
+    if maximized {
+        if let Some(prev) = guard.as_mut() {
+            prev.maximized = true;
+            return;
+        }
+    }
+    let Ok(pos) = window.outer_position() else { return };
+    let Ok(size) = window.inner_size() else { return };
+    if size.width < 360 || size.height < 480 {
+        return;
+    }
+    *guard = Some(WindowState {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+    });
+}
+
+#[cfg(desktop)]
+fn persist_window_state(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let snapshot = state.window_state.lock().ok().and_then(|g| g.clone());
+    if let Some(ws) = snapshot {
+        save_window_state(app, &ws);
+    }
+}
+
+#[cfg(desktop)]
+fn setup_window_state(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    if let Some(ws) = load_window_state(app) {
+        if is_window_rect_on_screen(&window, &ws) {
+            let _ = window.set_size(tauri::PhysicalSize::new(ws.width, ws.height));
+            let _ = window.set_position(tauri::PhysicalPosition::new(ws.x, ws.y));
+            if let Ok(mut guard) = app.state::<AppState>().window_state.lock() {
+                *guard = Some(ws.clone());
+            }
+        }
+        if ws.maximized {
+            let _ = window.maximize();
+        }
+    }
+    let app_handle = app.clone();
+    let win_clone = window.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            capture_window_state(&win_clone, &app_handle.state::<AppState>());
+        }
+        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Focused(false) => {
+            capture_window_state(&win_clone, &app_handle.state::<AppState>());
+            persist_window_state(&app_handle);
+        }
+        _ => {}
+    });
 }
 
 #[derive(Serialize)]
@@ -757,6 +894,11 @@ pub fn run() {
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            #[cfg(desktop)]
+            setup_window_state(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             desktop_info,
             desktop_find,

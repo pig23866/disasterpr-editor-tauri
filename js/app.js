@@ -178,6 +178,7 @@ const state = {
   packListFilter: 'all',
   workshopFilter: 'all',
   settingsMode: 'general',
+  imageUrlEditUnlocked: false,
   gameMode: 'text',
   gameVariant: 'normal',
   gameReverseCount: 1,
@@ -969,8 +970,9 @@ function imageAnswerRow(card, i) {
     dataset: { role: 'image-answer-height' },
   });
 
+  const urlEditUnlocked = Boolean(state.imageUrlEditUnlocked);
   return el('li', {
-    class: `image-card-item${selecting ? ' selectable' : ''}${selecting && selected ? ' is-selected' : ''}`,
+    class: `image-card-item${selecting ? ' selectable' : ''}${selecting && selected ? ' is-selected' : ''}${urlEditUnlocked ? '' : ' is-url-locked'}`,
     dataset: { index: i },
   },
     el('div', { class: 'image-card-head' },
@@ -978,7 +980,7 @@ function imageAnswerRow(card, i) {
       actionControl,
     ),
     el('div', { class: 'image-thumb-wrap' }, loadingHint, img),
-    el('div', { class: 'image-card-fields' },
+    el('div', { class: 'image-card-fields', hidden: !urlEditUnlocked },
       urlInput,
       el('div', { class: 'image-card-dims' }, wInput, hInput),
     ),
@@ -986,8 +988,21 @@ function imageAnswerRow(card, i) {
   );
 }
 
+function syncImageUrlEditUI() {
+  const unlocked = Boolean(state.imageUrlEditUnlocked);
+  const btn = $('toggle-edit-image-urls');
+  if (btn) {
+    btn.textContent = unlocked ? '隱藏圖片連結編輯' : '編輯圖片連結';
+    btn.classList.toggle('active', unlocked);
+    btn.setAttribute('aria-pressed', String(unlocked));
+  }
+  const warn = $('image-url-edit-warning');
+  if (warn) warn.hidden = !unlocked;
+}
+
 function renderImageAnswers() {
   if (!Array.isArray(state.pack.imageAnswers)) state.pack.imageAnswers = [];
+  syncImageUrlEditUI();
   const matched = getFilteredIndices('image-answers');
   const visible = updatePaginationAndBatchUI('image-answers', matched);
   $('image-answer-list').replaceChildren(...visible.map((i) => imageAnswerRow(state.pack.imageAnswers[i], i)));
@@ -1768,7 +1783,7 @@ function bindListEditing() {
   });
 
   $('image-answer-list').addEventListener('input', (e) => {
-    if (state.selectionMode['image-answers']) return;
+    if (state.selectionMode['image-answers'] || !state.imageUrlEditUnlocked) return;
     const row = e.target.closest('.image-card-item');
     if (!row) return;
     const i = Number(row.dataset.index);
@@ -5920,6 +5935,21 @@ async function init() {
   $('bulk-answers').addEventListener('click', () => openBulk('answers'));
   $('bulk-image-questions').addEventListener('click', () => openBulk('image-questions'));
   $('bulk-image-answers').addEventListener('click', () => openBulk('image-answers'));
+  $('toggle-edit-image-urls').addEventListener('click', () => {
+    if (state.imageUrlEditUnlocked) {
+      state.imageUrlEditUnlocked = false;
+      renderImageAnswers();
+      refresh();
+      return;
+    }
+    $('dlg-image-url-warning').showModal();
+  });
+  $('image-url-warning-confirm').addEventListener('click', () => {
+    $('dlg-image-url-warning').close();
+    state.imageUrlEditUnlocked = true;
+    renderImageAnswers();
+    refresh();
+  });
   $('bulk-confirm').addEventListener('click', confirmBulk);
 
   for (const name of ALL_TABS) {

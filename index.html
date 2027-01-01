@@ -277,8 +277,12 @@
       <div class="list-toolbar">
         <input type="search" id="filter-image-answers" placeholder="搜尋圖片網址…" aria-label="搜尋圖片卡">
         <span class="filter-count" id="filter-image-answers-count"></span>
+        <button type="button" id="toggle-edit-image-urls">編輯圖片連結</button>
         <button type="button" id="select-mode-image-answers">批量管理</button>
         <button type="button" id="bulk-image-answers">批次新增</button>
+      </div>
+      <div class="workshop-warn-box image-url-edit-warning" id="image-url-edit-warning" role="alert" hidden>
+        ⚠ 警告：經過編輯的圖片連結或尺寸，可能無法正常匯入到遊戲內。若要還原原始設定，請使用復原或重新匯入卡包。
       </div>
       <div class="batch-bar" id="batch-bar-image-answers" hidden>
         <button type="button" id="batch-all-image-answers">全選</button>
@@ -854,6 +858,26 @@
         <span class="spacer"></span>
         <button value="close">取消</button>
         <button type="button" id="workshop-copy-confirm" class="primary" disabled>複製到我的卡包</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 編輯圖片連結前的警告確認 -->
+  <dialog id="dlg-image-url-warning" aria-labelledby="dlg-image-url-warning-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-image-url-warning-title">⚠ 開啟編輯圖片連結功能</h2>
+      <div class="workshop-warn-box">
+        <strong class="box-head">匯入遊戲相容性警告</strong>
+        <ul>
+          <li><strong>經過編輯的圖片連結或尺寸，可能無法匯入到遊戲內</strong>（遊戲端會檢查原始欄位、網址格式或託管來源）。</li>
+          <li>若此卡包來自 Steam 工作坊或遊戲設定檔，建議僅在確認新網址有效且與遊戲相容時再修改。</li>
+          <li>如欲恢復隱藏狀態，可隨時再次點擊「隱藏圖片連結編輯」。</li>
+        </ul>
+      </div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="image-url-warning-confirm" class="primary">我了解，開啟編輯</button>
       </div>
     </form>
   </dialog>
