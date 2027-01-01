@@ -4589,6 +4589,10 @@ function initDesktop() {
   initDesktopHint();
   if (!desktop) return;
   document.documentElement.dataset.desktop = 'true';
+  const footerWeb = $('footer-web');
+  const footerDesktop = $('footer-desktop');
+  if (footerWeb) footerWeb.hidden = true;
+  if (footerDesktop) footerDesktop.hidden = false;
   initUpdate();
   $('desktop-find').addEventListener('click', desktopFind);
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
@@ -6393,7 +6397,11 @@ async function init() {
   if (desktop) {
     (window.tauriAppInfo ?? desktop.info)()
       .then((info) => {
-        if (info?.version) document.body.dataset.version = info.version;
+        if (info?.version) {
+          document.body.dataset.version = info.version;
+          const verEl = $('footer-desktop-version');
+          if (verEl) verEl.textContent = `桌面版 v${info.version}`;
+        }
         if (info) {
           applyConsentInfo(info);
           // 第一次啟動（尚未設定授權）時，直接跳出「拒絕 / 僅這次允許 / 允許」隱私權聲明視窗

@@ -426,9 +426,16 @@
   </section>
 
   <footer class="footer">
-    <p>支援遊戲「匯入／匯出」的經典、簡報與動圖卡包格式，以及遊戲設定檔（settings.json）中的經典文字卡包。</p>
-    <p>所有卡包、試玩紀錄與設定自動儲存在本機（App 版存為本機檔案，網頁版存於瀏覽器 IndexedDB，無 5 MB 上限），不會上傳到任何伺服器。建議定期使用右上角「備份資料」匯出完整備份。</p>
-    <p><a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a></p>
+    <div id="footer-web">
+      <p>網頁版支援《災難公關》的經典、簡報與動圖卡包「匯入／匯出」，並可手動開啟與下載遊戲設定檔（<code>settings.json</code>）。</p>
+      <p>所有卡包、試玩紀錄與設定僅儲存在你的瀏覽器本機，不會上傳至任何伺服器。清除瀏覽器資料前，建議先從右上角「⚙ 設定」下載完整備份。</p>
+      <p><a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a> ・ <a href="https://github.com/pig23866/disasterpr-editor-tauri/releases/latest" target="_blank" rel="noopener">下載 Windows 桌面版</a> ・ <a href="https://github.com/pig23866/disasterpr-editor-tauri" target="_blank" rel="noopener">GitHub</a></p>
+    </div>
+    <div id="footer-desktop" hidden>
+      <p>桌面版支援《災難公關》的經典、簡報與動圖卡包，並可在授權後自動讀取遊戲設定檔（<code>settings.json</code>）與 Steam 工作坊卡包；寫入時僅更新卡包欄位並自動備份原檔、保留遊戲設定與統計。</p>
+      <p>所有卡包、試玩紀錄與設定皆以本機檔案儲存於應用程式資料目錄，不會上傳至任何伺服器。可隨時透過右上角「⚙ 設定」匯出備份或調整讀取權限。</p>
+      <p><span id="footer-desktop-version">桌面版</span> ・ <a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a> ・ <a href="https://pig23866.github.io/disasterpr-editor-tauri/" target="_blank" rel="noopener">開啟線上網頁版</a> ・ <a href="https://github.com/pig23866/disasterpr-editor-tauri" target="_blank" rel="noopener">GitHub</a></p>
+    </div>
   </footer>
 
   <!-- 匯入 -->
