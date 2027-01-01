@@ -3796,9 +3796,145 @@ async function loadMultiSettingsFile(file) {
 /* 桌面版：經使用者同意後從電腦中讀取設定檔                            */
 /* ------------------------------------------------------------------ */
 
-/** 桌面版（Electron）由 preload 提供；網頁版為 undefined */
+/** 桌面版（Electron / Tauri）由橋接層提供；網頁版為 undefined */
 const desktop = window.desktop ?? null;
 let desktopConsent = false;
+let desktopConsentState = 'unset'; // 'unset' | 'allow' | 'once' | 'deny'
+let desktopLocations = [];
+let consentPromptPromise = null;
+
+function consentStatusText(state) {
+  switch (state) {
+    case 'allow': return '讀取授權：已永久允許';
+    case 'once': return '讀取授權：僅允許本次開啟（重開後會再詢問）';
+    case 'deny': return '讀取授權：已拒絕自動讀取（仍可手動選檔或重新授權）';
+    default: return '讀取授權：尚未設定';
+  }
+}
+
+function applyConsentInfo(info) {
+  if (!info) return;
+  if (typeof info.consent === 'boolean') desktopConsent = info.consent;
+  if (typeof info.consentState === 'string') desktopConsentState = info.consentState;
+  else desktopConsentState = desktopConsent ? 'allow' : 'unset';
+  if (Array.isArray(info.locations)) desktopLocations = info.locations;
+  const statusEl = $('desktop-consent-status');
+  if (statusEl) statusEl.textContent = consentStatusText(desktopConsentState);
+  const btn = $('desktop-revoke');
+  if (btn) btn.hidden = false;
+}
+
+function renderConsentLocations() {
+  const list = $('consent-locations');
+  if (!list) return;
+  if (!desktopLocations.length) {
+    list.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  list.replaceChildren(
+    ...desktopLocations.map((loc) =>
+      el('li', {},
+        el('span', { class: 'found-text' },
+          el('strong', {}, `${loc.label}：`),
+          el('code', {}, loc.path),
+        ),
+      ),
+    ),
+  );
+  list.hidden = false;
+}
+
+/**
+ * 顯示「允許 / 允許一次 / 拒絕」三選一本機檔案讀取授權視窗。
+ * @returns {Promise<'allow'|'once'|'deny'|'dismiss'>}
+ */
+function requestDesktopConsent({ showToast = true } = {}) {
+  if (!desktop) return Promise.resolve('dismiss');
+  if (consentPromptPromise) return consentPromptPromise;
+
+  const dlg = $('dlg-consent');
+  if (!dlg) return Promise.resolve('dismiss');
+  renderConsentLocations();
+
+  consentPromptPromise = new Promise((resolve) => {
+    const allowBtn = $('consent-allow');
+    const onceBtn = $('consent-once');
+    const denyBtn = $('consent-deny');
+
+    let settled = false;
+    const finish = async (decision) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (dlg.open) dlg.close();
+      if (decision === 'dismiss') {
+        consentPromptPromise = null;
+        resolve('dismiss');
+        return;
+      }
+      try {
+        if (typeof desktop.setConsent === 'function') {
+          const res = await desktop.setConsent(decision);
+          applyConsentInfo(res);
+        } else if (decision === 'deny') {
+          await desktop.revokeConsent();
+          applyConsentInfo({ consent: false, consentState: 'deny' });
+        }
+      } catch (err) {
+        toast(`無法更新讀取授權：${cleanIpcError(err)}`);
+        consentPromptPromise = null;
+        resolve('dismiss');
+        return;
+      }
+      if (showToast) {
+        if (decision === 'allow') toast('已允許讀取本機遊戲檔案');
+        else if (decision === 'once') toast('已允許讀取本機遊戲檔案（僅本次開啟有效）');
+        else if (decision === 'deny') toast('已拒絕自動讀取，仍可隨時手動選檔或變更授權');
+      }
+      renderDesktopSettings();
+      if (decision === 'deny') workshop = null;
+      consentPromptPromise = null;
+      resolve(decision);
+    };
+
+    const onAllow = () => finish('allow');
+    const onOnce = () => finish('once');
+    const onDeny = () => finish('deny');
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish('dismiss');
+    };
+    const onClose = () => {
+      if (!settled) finish('dismiss');
+    };
+
+    const cleanup = () => {
+      allowBtn.removeEventListener('click', onAllow);
+      onceBtn.removeEventListener('click', onOnce);
+      denyBtn.removeEventListener('click', onDeny);
+      dlg.removeEventListener('cancel', onCancel);
+      dlg.removeEventListener('close', onClose);
+    };
+
+    allowBtn.addEventListener('click', onAllow);
+    onceBtn.addEventListener('click', onOnce);
+    denyBtn.addEventListener('click', onDeny);
+    dlg.addEventListener('cancel', onCancel);
+    dlg.addEventListener('close', onClose);
+
+    if (!dlg.open) dlg.showModal();
+  });
+
+  return consentPromptPromise;
+}
+
+async function ensureDesktopConsent() {
+  if (!desktop) return false;
+  if (desktopConsent) return true;
+  const choice = await requestDesktopConsent();
+  return choice === 'allow' || choice === 'once';
+}
 
 function formatTime(ms) {
   return new Date(ms).toLocaleString('zh-TW', { hour12: false });
@@ -3808,9 +3944,8 @@ async function renderDesktopSettings() {
   if (!desktop) return;
   $('desktop-settings').hidden = false;
   try {
-    desktopConsent = (await desktop.info()).consent;
+    applyConsentInfo(await desktop.info());
   } catch { /* 忽略 */ }
-  $('desktop-revoke').hidden = !desktopConsent;
 }
 
 async function desktopLoad(read, { confirmMessage } = {}) {
@@ -3839,6 +3974,10 @@ async function desktopFind() {
   const list = $('desktop-found');
   showError(errorNode, null);
   list.hidden = true;
+  if (!await ensureDesktopConsent()) {
+    showError(errorNode, '未授權自動讀取本機遊戲檔案。你可以點擊「變更讀取授權…」重新設定，或按「自行選擇檔案…」手動指定。');
+    return;
+  }
   let result;
   try {
     result = await desktop.findSettings();
@@ -3848,7 +3987,7 @@ async function desktopFind() {
   }
   renderDesktopSettings();
   if (!result.consent) {
-    showError(errorNode, '你沒有允許讀取，因此沒有讀取任何檔案。也可以按「自行選擇檔案…」或使用下方的開啟／貼上方式。');
+    showError(errorNode, '未授權自動讀取本機遊戲檔案。你可以點擊「變更讀取授權…」重新設定，或按「自行選擇檔案…」手動指定。');
     return;
   }
   const { files } = result;
@@ -3877,12 +4016,13 @@ async function desktopFind() {
 async function desktopReload() {
   const { filePath } = state.settings ?? {};
   if (!filePath) return;
-  // 主程序只允許讀取本次執行中搜尋到或選擇的檔案；重新啟動後需要重新搜尋（會依設定詢問同意），
+  // 主程序只允許讀取本次執行中搜尋到或選擇的檔案；重新啟動後需要重新搜尋（未授權時會詢問），
   // 找不到時再請使用者自行選擇
   const ok = await desktopLoad(async () => {
     try {
       return await desktop.readSettings(filePath);
     } catch { /* 尚未取得讀取許可 */ }
+    if (!await ensureDesktopConsent()) return null;
     const found = await desktop.findSettings();
     if (found.files.some((f) => f.path === filePath)) return desktop.readSettings(filePath);
     if (found.consent) toast('原本的位置找不到設定檔，請自行選擇檔案');
@@ -3926,11 +4066,18 @@ async function workshopLoad(request) {
   if ($('dlg-settings').open && state.settings) renderSettings();
 }
 
-function openWorkshop() {
+async function openWorkshop() {
   if ($('dlg-settings').open) $('dlg-settings').close();
   renderWorkshop();
   if (!$('dlg-workshop').open) $('dlg-workshop').showModal();
-  if (!workshop) workshopLoad(() => desktop.findWorkshop());
+  if (!workshop) {
+    const granted = await ensureDesktopConsent();
+    if (granted) workshopLoad(() => desktop.findWorkshop());
+    else {
+      workshop = { consent: false, dirs: [], items: [] };
+      renderWorkshop();
+    }
+  }
 }
 
 /** 產生媒體卡包（圖片／動圖）的內容比對鍵（避免不同卡包在 pageContentKey 上碰撞） */
@@ -4376,10 +4523,8 @@ function initDesktop() {
   $('desktop-find').addEventListener('click', desktopFind);
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
   $('desktop-revoke').addEventListener('click', async () => {
-    await desktop.revokeConsent();
-    workshop = null;
-    toast('已取消記住的同意，下次搜尋時會再次詢問');
-    renderDesktopSettings();
+    await requestDesktopConsent();
+    if ($('dlg-settings').open) renderDesktopSettings();
   });
   $('settings-reload').addEventListener('click', desktopReload);
   $('btn-workshop').hidden = false;
@@ -4391,7 +4536,14 @@ function initDesktop() {
   });
   $('workshop-copy-confirm').addEventListener('click', confirmWorkshopCopy);
   $('dlg-workshop-copy').addEventListener('close', () => { pendingWorkshopCopy = null; });
-  $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));
+  $('workshop-refresh').addEventListener('click', async () => {
+    if (!await ensureDesktopConsent()) {
+      workshop = { consent: false, dirs: [], items: [] };
+      renderWorkshop();
+      return;
+    }
+    workshopLoad(() => desktop.findWorkshop());
+  });
   $('workshop-choose').addEventListener('click', () => workshopLoad(() => desktop.chooseWorkshop()));
   $('settings-save').addEventListener('click', () => saveSettingsToDisk(false));
   $('settings-save-as').addEventListener('click', () => saveSettingsToDisk(true));
@@ -6109,6 +6261,13 @@ async function init() {
   (window.tauriAppInfo ?? desktop?.info)?.()
     .then((info) => {
       if (info?.version) document.body.dataset.version = info.version;
+      if (desktop && info) {
+        applyConsentInfo(info);
+        // 第一次啟動（尚未設定授權）時，直接跳出「允許 / 允許一次 / 拒絕」請求
+        if (desktopConsentState === 'unset') {
+          requestAnimationFrame(() => requestDesktopConsent());
+        }
+      }
     })
     .catch(() => {});
   bindBatchAndPagination();

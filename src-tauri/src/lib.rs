@@ -26,6 +26,8 @@ const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/pig23866/disaste
 struct AppState {
     allowed_files: Mutex<HashSet<PathBuf>>,
     workshop_items: Mutex<HashMap<String, PathBuf>>,
+    /// 僅本次執行期間有效的授權覆寫：Some(true)=允許一次，Some(false)=本次拒絕，None=依 consent.json 判斷
+    session_consent: Mutex<Option<bool>>,
     #[cfg(desktop)]
     window_state: Mutex<Option<WindowState>>,
 }
@@ -182,7 +184,15 @@ struct DesktopInfo {
     version: String,
     build: BuildInfo,
     consent: bool,
+    consent_state: String,
     locations: Vec<LocationPattern>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConsentResult {
+    consent: bool,
+    consent_state: String,
 }
 
 #[derive(Serialize)]
@@ -222,6 +232,8 @@ struct UpdateCheckResult {
 #[serde(rename_all = "camelCase")]
 struct ConsentFile {
     read_game_settings: bool,
+    #[serde(default)]
+    decision: Option<String>,
     at: String,
 }
 
@@ -248,30 +260,72 @@ fn backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("backups"))
 }
 
-fn load_consent(app: &AppHandle) -> bool {
-    let Ok(p) = consent_path(app) else { return false };
-    let Ok(text) = fs::read_to_string(p) else { return false };
-    serde_json::from_str::<ConsentFile>(&text)
-        .map(|c| c.read_game_settings)
-        .unwrap_or(false)
+fn load_consent_decision(app: &AppHandle) -> &'static str {
+    let Ok(p) = consent_path(app) else { return "unset" };
+    let Ok(text) = fs::read_to_string(p) else { return "unset" };
+    let Ok(c) = serde_json::from_str::<ConsentFile>(&text) else { return "unset" };
+    match c.decision.as_deref() {
+        Some("allow") => "allow",
+        Some("deny") => "deny",
+        _ => {
+            if c.read_game_settings {
+                "allow"
+            } else {
+                "unset"
+            }
+        }
+    }
 }
 
-fn save_consent(app: &AppHandle, value: bool) -> Result<(), String> {
+fn save_consent_decision(app: &AppHandle, decision: Option<&str>) -> Result<(), String> {
     let p = consent_path(app)?;
-    if value {
-        if let Some(parent) = p.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    match decision {
+        Some(d @ ("allow" | "deny")) => {
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let body = serde_json::to_string(&ConsentFile {
+                read_game_settings: d == "allow",
+                decision: Some(d.to_string()),
+                at: chrono::Utc::now().to_rfc3339(),
+            })
+            .map_err(|e| e.to_string())?;
+            fs::write(p, body).map_err(|e| e.to_string())?;
         }
-        let body = serde_json::to_string(&ConsentFile {
-            read_game_settings: true,
-            at: chrono::Utc::now().to_rfc3339(),
-        })
-        .map_err(|e| e.to_string())?;
-        fs::write(p, body).map_err(|e| e.to_string())?;
-    } else if p.exists() {
-        let _ = fs::remove_file(p);
+        _ => {
+            if p.exists() {
+                let _ = fs::remove_file(p);
+            }
+        }
     }
     Ok(())
+}
+
+fn effective_consent_state(app: &AppHandle, state: &AppState) -> &'static str {
+    if let Ok(guard) = state.session_consent.lock() {
+        match *guard {
+            Some(true) => return "once",
+            Some(false) => return "deny",
+            None => {}
+        }
+    }
+    load_consent_decision(app)
+}
+
+fn is_consent_granted(app: &AppHandle, state: &AppState) -> bool {
+    matches!(effective_consent_state(app, state), "allow" | "once")
+}
+
+fn clear_session_consent(state: &AppState) {
+    if let Ok(mut guard) = state.session_consent.lock() {
+        *guard = None;
+    }
+}
+
+fn set_session_consent(state: &AppState, value: Option<bool>) {
+    if let Ok(mut guard) = state.session_consent.lock() {
+        *guard = value;
+    }
 }
 
 fn load_chosen_workshop_dirs(app: &AppHandle) -> Vec<PathBuf> {
@@ -292,41 +346,6 @@ fn save_chosen_workshop_dirs(app: &AppHandle, dirs: &[PathBuf]) -> Result<(), St
     })
     .map_err(|e| e.to_string())?;
     fs::write(p, body).map_err(|e| e.to_string())
-}
-
-#[allow(dead_code)]
-fn ensure_consent(app: &AppHandle) -> bool {
-    #[cfg(not(desktop))]
-    {
-        let _ = app;
-        false
-    }
-    #[cfg(desktop)]
-    {
-        if load_consent(app) {
-            return true;
-        }
-        let locs: Vec<String> = describe_patterns()
-            .into_iter()
-            .map(|x| format!("・{}：{}", x.label, x.path))
-            .collect();
-        let msg = format!(
-            "要允許編輯器搜尋並讀取《災難公關》的設定檔與 Steam 工作坊卡包嗎？\n\n\
-            搜尋與讀取不會修改或上傳任何檔案；工作坊卡包只會讀取。只有在你按下「儲存」並再次確認後，才會寫回設定檔。\n\n{}",
-            locs.join("\n")
-        );
-        let ok = app
-            .dialog()
-            .message(msg)
-            .title("讀取遊戲設定檔")
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom("允許".into(), "不允許".into()))
-            .blocking_show();
-        if ok {
-            let _ = save_consent(app, true);
-        }
-        ok
-    }
 }
 
 fn read_settings_file_inner(file: &Path) -> Result<ReadSettingsResult, String> {
@@ -395,9 +414,10 @@ fn current_platform() -> &'static str {
 }
 
 #[tauri::command]
-fn desktop_info(app: AppHandle) -> DesktopInfo {
+fn desktop_info(app: AppHandle, state: State<'_, AppState>) -> DesktopInfo {
     let version = app.package_info().version.to_string();
     let is_dev = cfg!(debug_assertions);
+    let consent_state = effective_consent_state(&app, &state);
     DesktopInfo {
         platform: current_platform().into(),
         version: version.clone(),
@@ -408,14 +428,49 @@ fn desktop_info(app: AppHandle) -> DesktopInfo {
             label: if is_dev { format!("{version}-dev") } else { version },
             commit_url: None,
         },
-        consent: load_consent(&app),
+        consent: matches!(consent_state, "allow" | "once"),
+        consent_state: consent_state.into(),
         locations: describe_patterns(),
     }
 }
 
 #[tauri::command]
+fn desktop_set_consent(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    decision: String,
+) -> Result<ConsentResult, String> {
+    match decision.as_str() {
+        "allow" => {
+            save_consent_decision(&app, Some("allow"))?;
+            clear_session_consent(&state);
+        }
+        "once" => {
+            // 允許一次：不寫入磁碟，重開編輯器後會再次詢問
+            save_consent_decision(&app, None)?;
+            set_session_consent(&state, Some(true));
+        }
+        "deny" => {
+            // 拒絕：記住決定以免每次啟動打擾；使用者仍可隨時主動變更授權或手動選檔
+            save_consent_decision(&app, Some("deny"))?;
+            set_session_consent(&state, Some(false));
+        }
+        "reset" => {
+            save_consent_decision(&app, None)?;
+            clear_session_consent(&state);
+        }
+        _ => return Err("不支援的授權選項".into()),
+    }
+    let consent_state = effective_consent_state(&app, &state);
+    Ok(ConsentResult {
+        consent: matches!(consent_state, "allow" | "once"),
+        consent_state: consent_state.into(),
+    })
+}
+
+#[tauri::command]
 fn desktop_find(app: AppHandle, state: State<'_, AppState>) -> FindSettingsResult {
-    if !ensure_consent(&app) {
+    if !is_consent_granted(&app, &state) {
         return FindSettingsResult {
             consent: false,
             files: Vec::new(),
@@ -606,7 +661,7 @@ fn desktop_save_as(
 
 #[tauri::command]
 fn desktop_workshop(app: AppHandle, state: State<'_, AppState>) -> WorkshopResult {
-    if !ensure_consent(&app) {
+    if !is_consent_granted(&app, &state) {
         return scan_workshop_inner(&app, &state, false);
     }
     scan_workshop_inner(&app, &state, true)
@@ -642,7 +697,7 @@ fn desktop_workshop_choose(
             chosen.push(dir);
             save_chosen_workshop_dirs(&app, &chosen)?;
         }
-        let include_auto = load_consent(&app);
+        let include_auto = is_consent_granted(&app, &state);
         Ok(Some(scan_workshop_inner(&app, &state, include_auto)))
     }
 }
@@ -694,8 +749,9 @@ fn desktop_reveal(app: AppHandle, file: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn desktop_revoke(app: AppHandle) -> Result<bool, String> {
-    save_consent(&app, false)?;
+fn desktop_revoke(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+    save_consent_decision(&app, None)?;
+    clear_session_consent(&state);
     if let Ok(p) = workshop_dirs_path(&app) {
         let _ = fs::remove_file(p);
     }
@@ -899,6 +955,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_info,
+            desktop_set_consent,
             desktop_find,
             desktop_read,
             desktop_choose,

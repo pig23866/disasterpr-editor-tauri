@@ -745,14 +745,15 @@
       <div id="settings-empty" class="dialog-section">
         <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的經典、簡報與動圖卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡儲存或下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
         <div id="desktop-settings" class="desktop-box" hidden>
-          <p class="hint">Windows 桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；搜尋與讀取不會修改或上傳任何檔案。編輯完成後可以直接儲存回設定檔（每次儲存前都會再確認，並先備份原檔）。詳見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+          <p class="hint">Windows 桌面版可以直接從電腦中找到遊戲的設定檔。搜尋與讀取不會修改或上傳任何檔案；編輯完成後可以直接儲存回設定檔（每次儲存會自動保留最新遊戲設定與統計，並先備份原檔）。詳見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+          <p class="hint" id="desktop-consent-status"></p>
           <ul class="found-list" id="desktop-found" hidden></ul>
           <p class="field-error" id="desktop-error" role="alert" hidden></p>
           <div class="dialog-actions">
             <button type="button" id="desktop-find" class="primary">從電腦中尋找</button>
             <button type="button" id="desktop-choose">自行選擇檔案…</button>
             <span class="spacer"></span>
-            <button type="button" id="desktop-revoke" hidden>取消記住的同意</button>
+            <button type="button" id="desktop-revoke">變更讀取授權…</button>
           </div>
         </div>
         <textarea id="settings-text" rows="5" spellcheck="false" placeholder="也可以把設定檔的內容貼在這裡"></textarea>
@@ -949,6 +950,23 @@
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button value="close">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 首次啟動本機檔案讀取授權 -->
+  <dialog id="dlg-consent" aria-labelledby="dlg-consent-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-consent-title">允許讀取本機遊戲檔案？</h2>
+      <p class="hint">編輯器可自動搜尋並讀取《災難公關》的設定檔（<code>settings.json</code>）與 Steam 工作坊卡包（經典／簡報／動圖）。</p>
+      <p class="hint">搜尋與讀取<strong>不會修改或上傳任何檔案</strong>；工作坊卡包僅供讀取。只有在你按下「儲存」並確認後才會更新卡包欄位，並會自動保留遊戲的最新設定與統計。詳見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+      <ul class="found-list" id="consent-locations" hidden></ul>
+      <p class="hint">你可以隨時在「遊戲設定檔」視窗中變更此授權；若選擇「允許一次」，僅在本次開啟期間有效，下次啟動會再詢問。</p>
+      <div class="dialog-actions">
+        <button type="button" id="consent-deny">拒絕</button>
+        <span class="spacer"></span>
+        <button type="button" id="consent-once">允許一次</button>
+        <button type="button" id="consent-allow" class="primary">允許</button>
       </div>
     </form>
   </dialog>

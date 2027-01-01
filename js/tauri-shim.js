@@ -32,6 +32,7 @@
 
   window.desktop = {
     info: () => invoke('desktop_info'),
+    setConsent: (decision) => invoke('desktop_set_consent', { decision }),
     findSettings: () => invoke('desktop_find'),
     readSettings: (file) => invoke('desktop_read', { file }),
     chooseSettings: (defaultPath) => invoke('desktop_choose', { defaultPath: defaultPath ?? null }),
