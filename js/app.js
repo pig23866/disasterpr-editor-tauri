@@ -3806,7 +3806,7 @@ let consentPromptPromise = null;
 function consentStatusText(state) {
   switch (state) {
     case 'allow': return '讀取授權：已永久允許';
-    case 'once': return '讀取授權：僅允許本次開啟（重開後會再詢問）';
+    case 'once': return '讀取授權：僅這次允許（重開後會再詢問）';
     case 'deny': return '讀取授權：已拒絕自動讀取（仍可手動選檔或重新授權）';
     default: return '讀取授權：尚未設定';
   }
@@ -3826,8 +3826,20 @@ function applyConsentInfo(info) {
 
 function renderConsentLocations() {
   const list = $('consent-locations');
+  const fallback = $('consent-location-fallback');
   if (!list) return;
   if (!desktopLocations.length) {
+    list.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  if (fallback) {
+    fallback.replaceChildren(
+      ...desktopLocations.flatMap((loc, i) => [
+        ...(i > 0 ? ['、'] : []),
+        el('code', {}, loc.path),
+      ]),
+    );
     list.hidden = true;
     list.replaceChildren();
     return;
@@ -3889,7 +3901,7 @@ function requestDesktopConsent({ showToast = true } = {}) {
       }
       if (showToast) {
         if (decision === 'allow') toast('已允許讀取本機遊戲檔案');
-        else if (decision === 'once') toast('已允許讀取本機遊戲檔案（僅本次開啟有效）');
+        else if (decision === 'once') toast('已設為僅這次允許（下次啟動會再詢問）');
         else if (decision === 'deny') toast('已拒絕自動讀取，仍可隨時手動選檔或變更授權');
       }
       renderDesktopSettings();

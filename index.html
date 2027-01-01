@@ -954,18 +954,45 @@
     </form>
   </dialog>
 
-  <!-- 首次啟動本機檔案讀取授權 -->
-  <dialog id="dlg-consent" aria-labelledby="dlg-consent-title">
+  <!-- 首次啟動隱私權聲明與本機檔案讀取授權 -->
+  <dialog id="dlg-consent" class="consent-dialog" aria-labelledby="dlg-consent-title">
     <form method="dialog" class="dialog-body">
-      <h2 id="dlg-consent-title">允許讀取本機遊戲檔案？</h2>
-      <p class="hint">編輯器可自動搜尋並讀取《災難公關》的設定檔（<code>settings.json</code>）與 Steam 工作坊卡包（經典／簡報／動圖）。</p>
-      <p class="hint">搜尋與讀取<strong>不會修改或上傳任何檔案</strong>；工作坊卡包僅供讀取。只有在你按下「儲存」並確認後才會更新卡包欄位，並會自動保留遊戲的最新設定與統計。詳見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
-      <ul class="found-list" id="consent-locations" hidden></ul>
-      <p class="hint">你可以隨時在「遊戲設定檔」視窗中變更此授權；若選擇「允許一次」，僅在本次開啟期間有效，下次啟動會再詢問。</p>
+      <h2 id="dlg-consent-title">隱私權聲明</h2>
+
+      <section class="consent-section">
+        <h3>1. 隱私與資料安全</h3>
+        <ul class="consent-list">
+          <li><strong>完全本機運作</strong>：本工具不收集任何統計或追蹤資料，所有卡包（經典／簡報／動圖）、設定與編輯紀錄都只儲存在你的電腦本機。</li>
+          <li><strong>只在確認後寫入</strong>：讀取 <code>settings.json</code> 與 Steam 工作坊卡包僅供檢視；除非你按下「儲存」並確認，否則不會改動檔案。寫入時僅更新卡包欄位，並會自動備份原檔、保留遊戲原本的設定與統計。</li>
+          <li><strong>網路連線說明</strong>：僅在檢查更新時向 GitHub 查詢版本號（可關閉），以及載入簡報／動圖卡包時向對應圖床讀取圖片。詳情請見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">完整隱私權政策</a>。</li>
+        </ul>
+      </section>
+
+      <section class="consent-section">
+        <h3>2. 工作坊卡包使用規範</h3>
+        <div class="workshop-remix-box consent-warn-box">
+          <strong class="box-head">⚠ 尊重原作者著作權</strong>
+          工作坊卡包著作權歸原作者所有，複製後的副本<strong>僅供個人遊玩、測試與整理使用</strong>。未經原作者同意，請勿直接或修改後重新上傳至工作坊、公開散布、用於商業用途，或移除原作者出處與連結。
+        </div>
+        <ul class="consent-list">
+          <li><strong>原始檔案唯讀</strong>：編輯器不會修改或覆蓋你訂閱的工作坊原檔；複製到「我的卡包」後僅為本機獨立副本，編輯副本不會影響原始內容。</li>
+          <li><strong>外部來源自負</strong>：匯入外部卡包或圖片／動圖連結時，請自行確認來源的安全性與合法性。</li>
+        </ul>
+      </section>
+
+      <section class="consent-section">
+        <h3>3. 本機檔案讀取授權</h3>
+        <ul class="consent-list">
+          <li><strong>讀取位置</strong>：<span id="consent-location-fallback"><code>%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json</code></span> 及 Steam 工作坊資料夾</li>
+          <li><strong>權限說明</strong>：選擇「僅這次允許」只會在本次開啟期間生效，下次啟動會再詢問；之後隨時可在「遊戲設定檔」中變更設定。</li>
+        </ul>
+        <ul class="found-list consent-locations" id="consent-locations" hidden></ul>
+      </section>
+
       <div class="dialog-actions">
         <button type="button" id="consent-deny">拒絕</button>
         <span class="spacer"></span>
-        <button type="button" id="consent-once">允許一次</button>
+        <button type="button" id="consent-once">僅這次允許</button>
         <button type="button" id="consent-allow" class="primary">允許</button>
       </div>
     </form>

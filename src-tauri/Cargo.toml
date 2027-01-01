@@ -1,6 +1,6 @@
 [package]
 name = "disasterpr-editor-tauri"
-version = "1.8.0"
+version = "1.8.1"
 description = "災難公關卡包編輯器（Tauri 2 + WebView2 輕量桌面版）"
 edition = "2021"
 
