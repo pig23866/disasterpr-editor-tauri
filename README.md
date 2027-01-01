@@ -5,7 +5,7 @@
 > [!TIP]
 > 🌐 **網頁版（免安裝，開啟即用）**：**[https://pig23866.github.io/disasterpr-editor-tauri/](https://pig23866.github.io/disasterpr-editor-tauri/)**（支援任何現代瀏覽器）
 >
-> 本儲存庫最初源自 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor)，並已大幅改版與擴充為 **Tauri 2 + WebView2 桌面版**（目前僅提供 **Windows x64**，NSIS 安裝檔約 1.9 MB／單檔免安裝版約 4.75 MB）與 **GitHub Pages 網頁版**，完整支援 **`經典`／`簡報`／`動圖`** 三模式卡包編輯、Steam 工作坊 `mode: 0/1/2` 讀取與 6 種單人試玩模式（含反轉模式）。
+> 本儲存庫最初源自 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor)，並已大幅改版與擴充為 **Tauri 2桌面版**與 **GitHub Pages 網頁版**，完整支援 **`經典`／`簡報`／`動圖`** 三模式卡包編輯、Steam 工作坊 `mode: 0/1/2` 讀取與 6 種單人試玩模式（含反轉模式）。
 > 下載位置、與原版（Electron）的差異與建置方式請見 **[README-TAURI.md](README-TAURI.md)** 與 **[Releases](https://github.com/pig23866/disasterpr-editor-tauri/releases/latest)**。
 
 在瀏覽器或桌面視窗中編輯與試玩《災難公關》遊戲的自訂卡包。
@@ -47,9 +47,9 @@
 
 | 平台／版本 | 狀態 |
 | --- | --- |
-| Windows x64（Tauri 2 `v0.1.13`，GitHub Actions `windows-latest` MSVC 原生編譯） | ✅ Actions 編譯與發布通過（尚未在實機完整測試所有功能） |
-| 網頁版（GitHub Pages，`dist-web/`） | ✅ 已部署並驗證可開啟 |
-| macOS／Linux（桌面版） | ⛔ 目前僅提供 Windows 桌面版（未提供其他平台建置） |
+| Windows x64（Tauri 2） | ✅ Actions 編譯與發布通過 |
+| 網頁版（GitHub Pages） | ✅ 已部署並驗證可開啟 |
+| macOS／Linux（桌面版） | ⚠️其他平台建置未經過測試 |
 
 本版本問題可回報至 [pig23866/disasterpr-editor-tauri/issues](https://github.com/pig23866/disasterpr-editor-tauri/issues)；原始上游專案參考 [felix920506/disasterpr-editor](https://github.com/felix920506/disasterpr-editor)。
 
