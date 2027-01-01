@@ -3947,14 +3947,23 @@ function openWorkshopCopy(item, result) {
   const { pack } = result;
   $('workshop-copy-summary').textContent =
     `將工作坊卡包「${item.info.title || '未命名'}」（${formatPackModeCounts(pack)}）複製到我的卡包。`;
-  const link = $('workshop-copy-link');
   const url = workshopPageUrl(item.fileId);
-  link.parentElement.hidden = !url;
+  const link = $('workshop-copy-link');
+  const linkWrap = $('workshop-copy-link-wrap');
+  const pageBtn = $('workshop-copy-page-btn');
+  linkWrap.hidden = !url;
   link.href = url ?? '#';
+  link.textContent = url ? `🌐 在 Steam 工作坊開啟原始頁面（ID ${item.fileId}）` : '🌐 在 Steam 工作坊開啟原始頁面';
+  pageBtn.hidden = !url;
+  pageBtn.href = url ?? '#';
+  const agree = $('workshop-copy-agree');
+  agree.checked = false;
+  $('workshop-copy-confirm').disabled = true;
   $('dlg-workshop-copy').showModal();
 }
 
 function confirmWorkshopCopy() {
+  if (!$('workshop-copy-agree').checked) return;
   const pending = pendingWorkshopCopy;
   pendingWorkshopCopy = null;
   $('dlg-workshop-copy').close();
@@ -4173,6 +4182,9 @@ function initDesktop() {
   $('btn-workshop').addEventListener('click', openWorkshop);
   $('settings-community-open').addEventListener('click', openWorkshop);
   $('workshop-list').addEventListener('click', onWorkshopClick);
+  $('workshop-copy-agree').addEventListener('change', (e) => {
+    $('workshop-copy-confirm').disabled = !e.target.checked;
+  });
   $('workshop-copy-confirm').addEventListener('click', confirmWorkshopCopy);
   $('dlg-workshop-copy').addEventListener('close', () => { pendingWorkshopCopy = null; });
   $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));

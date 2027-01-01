@@ -527,6 +527,57 @@ select {
 .workshop-item details { grid-column: 1 / 3; font-size: 0.85rem; }
 .workshop-item details p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .copyright-notice { border-left: 3px solid var(--border); padding-left: 10px; }
+.workshop-warn-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--warning-soft);
+  border: 1.5px solid #e0a83d;
+  color: var(--warning);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+.workshop-warn-box .box-head,
+.workshop-remix-box .box-head {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 0.92rem;
+}
+.workshop-warn-box ul {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+}
+.workshop-warn-box li + li {
+  margin-top: 3px;
+}
+.workshop-remix-box {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--error-soft);
+  border: 1.5px solid var(--error);
+  color: var(--error);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.workshop-agree-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.workshop-agree-row input {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex: 0 0 auto;
+}
 .workshop-dirs { font-size: 0.85rem; color: var(--text-muted); }
 .workshop-dirs ul { margin: 6px 0 0; padding-left: 1.2em; }
 .workshop-dirs code { overflow-wrap: anywhere; }

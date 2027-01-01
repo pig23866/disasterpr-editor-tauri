@@ -825,14 +825,30 @@
   <!-- 複製工作坊卡包前的確認 -->
   <dialog id="dlg-workshop-copy" aria-labelledby="dlg-workshop-copy-title">
     <form method="dialog" class="dialog-body">
-      <h2 id="dlg-workshop-copy-title">複製工作坊卡包</h2>
+      <h2 id="dlg-workshop-copy-title">⚠ 複製 Steam 工作坊卡包</h2>
       <p id="workshop-copy-summary"></p>
-      <p class="hint copyright-notice">工作坊卡包的內容屬於原作者。複製後的卡包僅供個人使用；若要修改後重新發布或分享，請先取得原作者同意並註明出處，尊重原作者的著作權。</p>
-      <p class="hint"><a id="workshop-copy-link" href="#" target="_blank" rel="noopener">在 Steam 開啟卡包頁面</a></p>
+      <div class="workshop-warn-box">
+        <strong class="box-head">複製前注意事項</strong>
+        <ul>
+          <li>複製後會在本機建立獨立副本，並保留原始工作坊快照；之後可隨時按「<strong>更新工作坊</strong>」同步本機最新版，或按「<strong>復原原始版本</strong>」還原。</li>
+          <li>修改此副本<strong>不會</strong>影響 Steam 工作坊中的原始卡包。</li>
+          <li>工作坊卡包的內容與著作權歸屬於原作者。</li>
+        </ul>
+      </div>
+      <div class="workshop-remix-box">
+        <strong class="box-head">🚫 重製與轉載聲明</strong>
+        複製之卡包<strong>僅供個人遊玩與學習整理使用</strong>。未經原作者明確同意，請勿將其直接或修改後重新上傳至 Steam 工作坊、公開散布、用於商業用途，或移除原作者出處與連結。
+      </div>
+      <p class="hint" id="workshop-copy-link-wrap">來源連結：<a id="workshop-copy-link" href="#" target="_blank" rel="noopener">🌐 在 Steam 工作坊開啟原始頁面</a></p>
+      <label class="workshop-agree-row">
+        <input type="checkbox" id="workshop-copy-agree">
+        <span>我已閱讀並理解上述警告與重製聲明，保證僅供個人使用並尊重原作者著作權。</span>
+      </label>
       <div class="dialog-actions">
+        <a id="workshop-copy-page-btn" class="button" href="#" target="_blank" rel="noopener" hidden>🌐 開啟工作坊頁面</a>
         <span class="spacer"></span>
         <button value="close">取消</button>
-        <button type="button" id="workshop-copy-confirm" class="primary">複製到我的卡包</button>
+        <button type="button" id="workshop-copy-confirm" class="primary" disabled>複製到我的卡包</button>
       </div>
     </form>
   </dialog>
