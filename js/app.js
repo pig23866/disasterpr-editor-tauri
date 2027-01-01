@@ -135,6 +135,7 @@ import {
   gameSelectionKey,
   computeWhiteboardFontSize,
   PLAY_HISTORY_PREFIX,
+  PLAY_SESSION_PREFIX,
 } from './game.js';
 import {
   PREFERENCE_KEYS,
@@ -150,6 +151,7 @@ const STORAGE_DESKTOP_HINT = 'disasterpr-editor:desktop-hint-dismissed';
 const STORAGE_UPDATE_AUTO = 'disasterpr-editor:update-auto-check';
 const STORAGE_UPDATE_SKIP = 'disasterpr-editor:update-skipped-version';
 const STORAGE_Q_INPUT_MODE = 'disasterpr-editor:q-input-mode';
+const STORAGE_PRIVACY_ACK = 'disasterpr-editor:privacy-ack';
 
 const $ = (id) => document.getElementById(id);
 
@@ -3818,10 +3820,18 @@ function applyConsentInfo(info) {
   if (typeof info.consentState === 'string') desktopConsentState = info.consentState;
   else desktopConsentState = desktopConsent ? 'allow' : 'unset';
   if (Array.isArray(info.locations)) desktopLocations = info.locations;
+  const text = consentStatusText(desktopConsentState);
   const statusEl = $('desktop-consent-status');
-  if (statusEl) statusEl.textContent = consentStatusText(desktopConsentState);
+  if (statusEl) statusEl.textContent = text;
+  const settingsStatusEl = $('app-settings-consent-status');
+  if (settingsStatusEl) settingsStatusEl.textContent = text;
   const btn = $('desktop-revoke');
   if (btn) btn.hidden = false;
+  for (const pickBtn of document.querySelectorAll('[data-consent-pick]')) {
+    const active = pickBtn.dataset.consentPick === desktopConsentState;
+    pickBtn.classList.toggle('primary', active);
+    pickBtn.setAttribute('aria-pressed', String(active));
+  }
 }
 
 function renderConsentLocations() {
@@ -3858,22 +3868,34 @@ function renderConsentLocations() {
 }
 
 /**
- * 顯示「允許 / 允許一次 / 拒絕」三選一本機檔案讀取授權視窗。
- * @returns {Promise<'allow'|'once'|'deny'|'dismiss'>}
+ * 顯示「隱私權聲明」視窗。
+ * - 桌面版：含第 3 區塊與「拒絕 / 僅這次允許 / 允許」三選一按鈕。
+ * - 網頁版／行動版：隱藏本機檔案讀取授權區塊，改以確認按鈕關閉。
+ * @returns {Promise<'allow'|'once'|'deny'|'ack'|'dismiss'>}
  */
-function requestDesktopConsent({ showToast = true } = {}) {
-  if (!desktop) return Promise.resolve('dismiss');
+function openPrivacyNotice({ showToast = true, recheck = false } = {}) {
   if (consentPromptPromise) return consentPromptPromise;
 
   const dlg = $('dlg-consent');
   if (!dlg) return Promise.resolve('dismiss');
-  renderConsentLocations();
+
+  const isDesktop = Boolean(desktop);
+  const sectionDesktop = $('consent-section-desktop');
+  const allowBtn = $('consent-allow');
+  const onceBtn = $('consent-once');
+  const denyBtn = $('consent-deny');
+  const ackBtn = $('consent-web-ack');
+
+  if (sectionDesktop) sectionDesktop.hidden = !isDesktop;
+  allowBtn.hidden = !isDesktop;
+  onceBtn.hidden = !isDesktop;
+  denyBtn.hidden = !isDesktop;
+  ackBtn.hidden = isDesktop;
+  ackBtn.textContent = recheck ? '我知道了' : '我已閱讀並同意';
+
+  if (isDesktop) renderConsentLocations();
 
   consentPromptPromise = new Promise((resolve) => {
-    const allowBtn = $('consent-allow');
-    const onceBtn = $('consent-once');
-    const denyBtn = $('consent-deny');
-
     let settled = false;
     const finish = async (decision) => {
       if (settled) return;
@@ -3883,6 +3905,12 @@ function requestDesktopConsent({ showToast = true } = {}) {
       if (decision === 'dismiss') {
         consentPromptPromise = null;
         resolve('dismiss');
+        return;
+      }
+      if (decision === 'ack') {
+        storage.trySet(STORAGE_PRIVACY_ACK, '1');
+        consentPromptPromise = null;
+        resolve('ack');
         return;
       }
       try {
@@ -3913,6 +3941,7 @@ function requestDesktopConsent({ showToast = true } = {}) {
     const onAllow = () => finish('allow');
     const onOnce = () => finish('once');
     const onDeny = () => finish('deny');
+    const onAck = () => finish('ack');
     const onCancel = (e) => {
       e.preventDefault();
       finish('dismiss');
@@ -3925,6 +3954,7 @@ function requestDesktopConsent({ showToast = true } = {}) {
       allowBtn.removeEventListener('click', onAllow);
       onceBtn.removeEventListener('click', onOnce);
       denyBtn.removeEventListener('click', onDeny);
+      ackBtn.removeEventListener('click', onAck);
       dlg.removeEventListener('cancel', onCancel);
       dlg.removeEventListener('close', onClose);
     };
@@ -3932,6 +3962,7 @@ function requestDesktopConsent({ showToast = true } = {}) {
     allowBtn.addEventListener('click', onAllow);
     onceBtn.addEventListener('click', onOnce);
     denyBtn.addEventListener('click', onDeny);
+    ackBtn.addEventListener('click', onAck);
     dlg.addEventListener('cancel', onCancel);
     dlg.addEventListener('close', onClose);
 
@@ -3939,6 +3970,33 @@ function requestDesktopConsent({ showToast = true } = {}) {
   });
 
   return consentPromptPromise;
+}
+
+function requestDesktopConsent({ showToast = true } = {}) {
+  if (!desktop) return Promise.resolve('dismiss');
+  return openPrivacyNotice({ showToast });
+}
+
+async function setDesktopConsentChoice(decision) {
+  if (!desktop) return;
+  try {
+    if (typeof desktop.setConsent === 'function') {
+      const res = await desktop.setConsent(decision);
+      applyConsentInfo(res);
+    } else if (decision === 'deny') {
+      await desktop.revokeConsent();
+      applyConsentInfo({ consent: false, consentState: 'deny' });
+    }
+    if (decision === 'allow') toast('已允許讀取本機遊戲檔案');
+    else if (decision === 'once') toast('已設為僅這次允許（下次啟動會再詢問）');
+    else if (decision === 'deny') {
+      workshop = null;
+      toast('已拒絕自動讀取，仍可隨時手動選檔或變更授權');
+    }
+    renderDesktopSettings();
+  } catch (err) {
+    toast(`無法更新讀取授權：${cleanIpcError(err)}`);
+  }
 }
 
 async function ensureDesktopConsent() {
@@ -5905,14 +5963,71 @@ function buildBackupPayload() {
   });
 }
 
-async function openBackupDialog() {
+async function openAppSettingsDialog() {
   showError($('backup-error'), null);
   const historyMap = collectPlayHistoryMap();
   const historyCount = Object.values(historyMap).reduce((sum, list) => sum + list.length, 0);
   const info = await storage.getUsageInfo();
   $('backup-summary').textContent =
     `目前共有 ${state.library.entries.length} 個卡包、${historyCount} 筆試玩歷史紀錄｜儲存引擎：${storageBackendLabel(info.backend)}（已用 ${formatBytesMB(info.usage)}）`;
-  $('dlg-backup').showModal();
+
+  const permSection = $('app-settings-permission-section');
+  if (permSection) {
+    permSection.hidden = !desktop;
+    if (desktop) {
+      try {
+        applyConsentInfo(await desktop.info());
+      } catch { /* 忽略 */ }
+    }
+  }
+  $('dlg-app-settings').showModal();
+}
+
+async function clearAllAppData() {
+  const confirmed = confirm(
+    '確定要清空編輯器內的所有內容嗎？\n\n' +
+    '將會清除：\n' +
+    '・所有卡包（經典／簡報／動圖）\n' +
+    '・遊戲設定檔欄位對應\n' +
+    '・所有試玩歷史紀錄與暫存\n' +
+    '・介面偏好與授權狀態\n\n' +
+    '不會修改或刪除你電腦中真實的遊戲設定檔（settings.json）或 Steam 工作坊原檔。\n' +
+    '此操作無法復原，確定要繼續嗎？',
+  );
+  if (!confirmed) return;
+
+  const keys = typeof storage.keys === 'function' ? storage.keys() : [];
+  for (const k of keys) {
+    if (k.startsWith('disasterpr-editor:')) storage.removeItem(k);
+  }
+  try {
+    const sessionKeys = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(PLAY_SESSION_PREFIX)) sessionKeys.push(k);
+    }
+    for (const k of sessionKeys) sessionStorage.removeItem(k);
+  } catch { /* 忽略 sessionStorage 存取限制 */ }
+
+  if (desktop) {
+    try {
+      await desktop.revokeConsent();
+    } catch { /* 忽略 */ }
+    workshop = null;
+    applyConsentInfo({ consent: false, consentState: 'unset' });
+  }
+
+  state.library = createLibrary();
+  ensureActiveEntry();
+  state.settings = null;
+  state.gameRound = null;
+  resetHistory();
+  resetFilters();
+  renderAll();
+  saveNow();
+  await storage.flush?.();
+  if ($('dlg-app-settings').open) $('dlg-app-settings').close();
+  toast('已清空所有編輯器內容');
 }
 
 function downloadBackupFile() {
@@ -5981,7 +6096,7 @@ async function restoreBackupFile(file) {
     renderAll();
     saveNow();
     await storage.flush?.();
-    $('dlg-backup').close();
+    $('dlg-app-settings').close();
     notice([
       `已覆蓋還原備份：共 ${state.library.entries.length} 個卡包、${Object.values(parsed.playHistory).reduce((s, a) => s + a.length, 0)} 筆試玩紀錄。`,
       ...(parsed.skipped ? [`有 ${parsed.skipped} 個損毀的卡包項目已略過。`] : []),
@@ -6017,7 +6132,7 @@ async function restoreBackupFile(file) {
   renderAll();
   saveNow();
   await storage.flush?.();
-  $('dlg-backup').close();
+  $('dlg-app-settings').close();
   notice([
     `已合併還原備份：新增 ${addedPacks} 個卡包、${mergedHistoryCount} 筆試玩紀錄。`,
     ...(parsed.skipped ? [`有 ${parsed.skipped} 個損毀的卡包項目已略過。`] : []),
@@ -6249,13 +6364,18 @@ async function init() {
     storage.flush?.();
   });
 
-  $('btn-backup').addEventListener('click', openBackupDialog);
+  $('btn-app-settings').addEventListener('click', openAppSettingsDialog);
   $('backup-download').addEventListener('click', downloadBackupFile);
   $('backup-copy').addEventListener('click', copyBackupJson);
   $('backup-file').addEventListener('change', (e) => {
     restoreBackupFile(e.target.files[0]);
     e.target.value = '';
   });
+  for (const pickBtn of document.querySelectorAll('[data-consent-pick]')) {
+    pickBtn.addEventListener('click', () => setDesktopConsentChoice(pickBtn.dataset.consentPick));
+  }
+  $('app-settings-show-privacy').addEventListener('click', () => openPrivacyNotice({ recheck: true }));
+  $('app-settings-clear-all').addEventListener('click', clearAllAppData);
 
   resetHistory();
   $('btn-undo').addEventListener('click', undoChange);
@@ -6270,18 +6390,30 @@ async function init() {
   initDesktop();
   bindMobileTopbarAutoHide();
   initPwa();
-  (window.tauriAppInfo ?? desktop?.info)?.()
-    .then((info) => {
-      if (info?.version) document.body.dataset.version = info.version;
-      if (desktop && info) {
-        applyConsentInfo(info);
-        // 第一次啟動（尚未設定授權）時，直接跳出「允許 / 允許一次 / 拒絕」請求
-        if (desktopConsentState === 'unset') {
-          requestAnimationFrame(() => requestDesktopConsent());
+  if (desktop) {
+    (window.tauriAppInfo ?? desktop.info)()
+      .then((info) => {
+        if (info?.version) document.body.dataset.version = info.version;
+        if (info) {
+          applyConsentInfo(info);
+          // 第一次啟動（尚未設定授權）時，直接跳出「拒絕 / 僅這次允許 / 允許」隱私權聲明視窗
+          if (desktopConsentState === 'unset') {
+            requestAnimationFrame(() => openPrivacyNotice());
+          }
         }
-      }
-    })
-    .catch(() => {});
+      })
+      .catch(() => {});
+  } else {
+    (window.tauriAppInfo)?.()
+      .then((info) => {
+        if (info?.version) document.body.dataset.version = info.version;
+      })
+      .catch(() => {});
+    // 網頁版第一次開啟時，自動跳出簡化版隱私權聲明與工作坊使用規範
+    if (!storage.getItem(STORAGE_PRIVACY_ACK)) {
+      requestAnimationFrame(() => openPrivacyNotice());
+    }
+  }
   bindBatchAndPagination();
   bindListEditing();
   bindAddForms();

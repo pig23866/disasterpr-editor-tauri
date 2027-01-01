@@ -33,7 +33,7 @@
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
-      <button type="button" id="btn-backup" title="匯出或還原完整系統資料備份（所有卡包、試玩紀錄與設定）">備份資料</button>
+      <button type="button" id="btn-app-settings" title="設定、備份還原、權限管理與清空內容">⚙ 設定</button>
       <button type="button" id="btn-install-pwa" hidden title="將網頁版安裝到裝置桌面">⬇ 安裝 App</button>
       <button type="button" id="btn-update" hidden>檢查更新</button>
     </nav>
@@ -927,26 +927,59 @@
     </form>
   </dialog>
 
-  <!-- 系統資料備份與還原 -->
-  <dialog id="dlg-backup" aria-labelledby="dlg-backup-title">
+  <!-- 設定（備份與還原、權限管理、隱私聲明、危險操作） -->
+  <dialog id="dlg-app-settings" class="wide" aria-labelledby="dlg-app-settings-title">
     <form method="dialog" class="dialog-body">
-      <h2 id="dlg-backup-title">系統資料備份與還原</h2>
-      <p class="hint" id="backup-summary"></p>
-      <p class="hint">備份檔（<code>.json</code>）包含<strong>所有卡包</strong>（含經典／簡報／動圖）、<strong>全部試玩歷史紀錄</strong>與<strong>介面偏好設定</strong>，可跨裝置（網頁版／Windows／macOS／Linux／Android／iOS）還原。</p>
-      <div class="dialog-actions" style="justify-content: flex-start; flex-wrap: wrap;">
-        <button type="button" id="backup-download" class="primary">下載備份檔 (.json)</button>
-        <button type="button" id="backup-copy">複製備份 JSON</button>
-      </div>
-      <hr style="width: 100%; border: 0; border-top: 1px solid var(--border); margin: 4px 0;">
-      <fieldset class="style-choice">
-        <legend>還原方式</legend>
-        <label><input type="radio" name="backup-restore-mode" value="merge" checked> 合併還原（保留現有資料，併入備份中的卡包與紀錄）</label>
-        <label><input type="radio" name="backup-restore-mode" value="replace"> 覆蓋還原（以備份檔完全取代現有卡包與紀錄）</label>
-      </fieldset>
-      <div class="dialog-actions" style="justify-content: flex-start;">
-        <label class="button">選擇備份檔並還原…<input type="file" id="backup-file" accept=".json,application/json" hidden></label>
-      </div>
-      <p class="field-error" id="backup-error" role="alert" hidden></p>
+      <h2 id="dlg-app-settings-title">設定</h2>
+
+      <section class="app-settings-section" aria-labelledby="app-settings-backup-title">
+        <h3 id="app-settings-backup-title">系統資料備份與還原</h3>
+        <p class="hint" id="backup-summary"></p>
+        <p class="hint">備份檔（<code>.json</code>）包含<strong>所有卡包</strong>（含經典／簡報／動圖）、<strong>全部試玩歷史紀錄</strong>與<strong>介面偏好設定</strong>，可跨裝置（網頁版／Windows／macOS／Linux／Android／iOS）還原。</p>
+        <div class="dialog-actions" style="justify-content: flex-start; flex-wrap: wrap;">
+          <button type="button" id="backup-download" class="primary">下載備份檔 (.json)</button>
+          <button type="button" id="backup-copy">複製備份 JSON</button>
+        </div>
+        <hr style="width: 100%; border: 0; border-top: 1px solid var(--border); margin: 4px 0;">
+        <fieldset class="style-choice">
+          <legend>還原方式</legend>
+          <label><input type="radio" name="backup-restore-mode" value="merge" checked> 合併還原（保留現有資料，併入備份中的卡包與紀錄）</label>
+          <label><input type="radio" name="backup-restore-mode" value="replace"> 覆蓋還原（以備份檔完全取代現有卡包與紀錄）</label>
+        </fieldset>
+        <div class="dialog-actions" style="justify-content: flex-start;">
+          <label class="button">選擇備份檔並還原…<input type="file" id="backup-file" accept=".json,application/json" hidden></label>
+        </div>
+        <p class="field-error" id="backup-error" role="alert" hidden></p>
+      </section>
+
+      <section class="app-settings-section" id="app-settings-permission-section" aria-labelledby="app-settings-permission-title" hidden>
+        <h3 id="app-settings-permission-title">本機檔案讀取權限</h3>
+        <p class="hint" id="app-settings-consent-status"></p>
+        <p class="hint">控制是否允許桌面版自動搜尋與讀取 <code>settings.json</code> 及 Steam 工作坊卡包。</p>
+        <div class="consent-pick-group" role="group" aria-label="本機檔案讀取權限選項">
+          <button type="button" data-consent-pick="deny" aria-pressed="false">拒絕</button>
+          <button type="button" data-consent-pick="once" aria-pressed="false">僅這次允許</button>
+          <button type="button" data-consent-pick="allow" aria-pressed="false">允許</button>
+        </div>
+      </section>
+
+      <section class="app-settings-section" aria-labelledby="app-settings-privacy-title">
+        <h3 id="app-settings-privacy-title">隱私權聲明</h3>
+        <p class="hint">隨時可以再次檢視本機運作說明與工作坊卡包使用規範（含著作權與重製注意事項）。</p>
+        <div class="dialog-actions" style="justify-content: flex-start;">
+          <button type="button" id="app-settings-show-privacy">重新顯示隱私權聲明</button>
+        </div>
+      </section>
+
+      <section class="app-settings-section danger-zone" aria-labelledby="app-settings-danger-title">
+        <h3 id="app-settings-danger-title">危險操作</h3>
+        <p class="hint">清空編輯器內的所有資料，包含：所有卡包（經典／簡報／動圖）、遊戲設定檔欄位對應、試玩歷史紀錄、介面偏好與授權狀態。此操作無法復原，建議先下載備份。</p>
+        <p class="hint"><strong>不會</strong>修改或刪除你電腦中真實的遊戲設定檔（<code>settings.json</code>）或 Steam 工作坊原檔。</p>
+        <div class="dialog-actions" style="justify-content: flex-start;">
+          <button type="button" id="app-settings-clear-all" class="danger">清空所有內容</button>
+        </div>
+      </section>
+
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button value="close">關閉</button>
@@ -980,11 +1013,11 @@
         </ul>
       </section>
 
-      <section class="consent-section">
+      <section class="consent-section" id="consent-section-desktop">
         <h3>3. 本機檔案讀取授權</h3>
         <ul class="consent-list">
           <li><strong>讀取位置</strong>：<span id="consent-location-fallback"><code>%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json</code></span> 及 Steam 工作坊資料夾</li>
-          <li><strong>權限說明</strong>：選擇「僅這次允許」只會在本次開啟期間生效，下次啟動會再詢問；之後隨時可在「遊戲設定檔」中變更設定。</li>
+          <li><strong>權限說明</strong>：選擇「僅這次允許」只會在本次開啟期間生效，下次啟動會再詢問；之後隨時可在「設定」或「遊戲設定檔」中變更設定。</li>
         </ul>
         <ul class="found-list consent-locations" id="consent-locations" hidden></ul>
       </section>
@@ -994,6 +1027,7 @@
         <span class="spacer"></span>
         <button type="button" id="consent-once">僅這次允許</button>
         <button type="button" id="consent-allow" class="primary">允許</button>
+        <button type="button" id="consent-web-ack" class="primary" hidden>我已閱讀並同意</button>
       </div>
     </form>
   </dialog>
