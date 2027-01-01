@@ -85,11 +85,13 @@ import {
   goTo as historyGoTo,
 } from './history.js';
 import {
+  SHELF_SPECS,
   looksLikeSettings,
   parseSettings,
   buildSettings,
   linkSettingsToLibrary,
   resolveSlots,
+  resolveAllSlots,
   isEmptyPage,
   assignPacksToSlots,
   AssignMode,
@@ -175,6 +177,7 @@ const state = {
   },
   packListFilter: 'all',
   workshopFilter: 'all',
+  settingsMode: 'general',
   gameMode: 'text',
   gameVariant: 'normal',
   gameReverseCount: 1,
@@ -1218,7 +1221,7 @@ function renderPackList() {
         el('span', { class: `tag mode-tag${packModeTagClass(mode)}`, textContent: packModeShortLabel(mode) }),
         packCountsText(pack),
         ...(errors ? [el('span', { class: 'pack-err', textContent: `${errors} 個錯誤` })] : []),
-        ...slotNumbersOf(entry.id).map((n) => el('span', { class: 'tag', textContent: `設定檔欄位 ${n}` })),
+        ...slotLabelsOf(entry.id).map((label) => el('span', { class: 'tag', textContent: label })),
       ),
     );
     if (entry.id === activeId) btn.setAttribute('aria-current', 'true');
@@ -1402,8 +1405,8 @@ function duplicateCurrentPack() {
 function deleteCurrentPack() {
   const { entry } = state;
   const name = packDisplayName(entry.pack);
-  const slotNote = slotNumbersOf(entry.id).length
-    ? `\n此卡包對應設定檔欄位 ${slotNumbersOf(entry.id).join('、')}，刪除後下載設定檔時，該欄位會保留設定檔原本的內容。`
+  const slotNote = slotLabelsOf(entry.id).length
+    ? `\n此卡包對應${slotLabelsOf(entry.id).join('、')}，刪除後下載設定檔時，該欄位會保留設定檔原本的內容。`
     : '';
   if ((packHasContent(entry.pack) || slotNote) &&
       !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）${slotNote}`)) return;
@@ -3050,10 +3053,45 @@ function confirmPick() {
 /* 遊戲設定檔                                                          */
 /* ------------------------------------------------------------------ */
 
-/** 指定卡包對應到的設定檔欄位編號（從 1 開始） */
+/** 指定卡包在設定檔中對應到的所有欄位（跨經典／簡報／動圖） */
+function slotRefsOf(entryId) {
+  if (!state.settings?.slotsByMode) return [];
+  const refs = [];
+  for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const list = state.settings.slotsByMode[mode] ?? [];
+    list.forEach((slot, i) => {
+      if (slot.entryId === entryId) refs.push({ mode, index: i, label: SHELF_SPECS[mode].label });
+    });
+  }
+  return refs;
+}
+
 function slotNumbersOf(entryId) {
-  if (!state.settings) return [];
-  return state.settings.slots.flatMap((slot, i) => (slot.entryId === entryId ? [i + 1] : []));
+  return slotRefsOf(entryId).map((r) => r.index + 1);
+}
+
+function slotLabelsOf(entryId) {
+  return slotRefsOf(entryId).map((r) => `設定檔${r.label}欄位 ${r.index + 1}`);
+}
+
+function normalizeSlotsByMode(doc, rawSlotsByMode, legacySlots = null) {
+  const out = {};
+  for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const shelf = doc.shelves?.[mode];
+    if (!shelf?.present) {
+      out[mode] = [];
+      continue;
+    }
+    const src = rawSlotsByMode?.[mode] ?? (mode === PACK_MODE.GENERAL ? legacySlots : null);
+    out[mode] = shelf.pages.map((_, i) => {
+      const s = src?.[i];
+      return {
+        entryId: typeof s?.entryId === 'string' ? s.entryId : null,
+        enabled: s ? Boolean(s.enabled) : shelf.selected.includes(i),
+      };
+    });
+  }
+  return out;
 }
 
 function saveSettingsState() {
@@ -3063,8 +3101,16 @@ function saveSettingsState() {
       storage.removeItem(STORAGE_SETTINGS);
       return;
     }
-    const { doc, fileName, filePath, mtimeMs, slots } = state.settings;
-    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, mtimeMs, slots }));
+    const { doc, fileName, filePath, mtimeMs, slotsByMode } = state.settings;
+    storage.setItem(STORAGE_SETTINGS, JSON.stringify({
+      version: 2,
+      text: doc.text,
+      fileName,
+      filePath,
+      mtimeMs,
+      slots: slotsByMode[PACK_MODE.GENERAL] ?? [],
+      slotsByMode,
+    }));
   } catch (err) {
     saveError = `無法儲存設定檔：${err.message}`;
     setSaveStatus('error');
@@ -3077,13 +3123,17 @@ function loadSettingsState() {
   try {
     const saved = JSON.parse(raw);
     const doc = parseSettings(saved.text);
-    const slots = doc.pages.map((_, i) => {
-      const s = saved.slots?.[i];
-      return { entryId: typeof s?.entryId === 'string' ? s.entryId : null, enabled: Boolean(s?.enabled) };
-    });
+    const slotsByMode = normalizeSlotsByMode(doc, saved.slotsByMode, saved.slots);
     const filePath = typeof saved.filePath === 'string' ? saved.filePath : null;
     const mtimeMs = filePath && typeof saved.mtimeMs === 'number' ? saved.mtimeMs : null;
-    return { doc, fileName: saved.fileName || 'settings.json', filePath, mtimeMs, slots };
+    return {
+      doc,
+      fileName: saved.fileName || 'settings.json',
+      filePath,
+      mtimeMs,
+      slots: slotsByMode[PACK_MODE.GENERAL],
+      slotsByMode,
+    };
   } catch {
     return null;
   }
@@ -3092,6 +3142,14 @@ function loadSettingsState() {
 function openSettings() {
   showError($('settings-load-error'), null);
   $('settings-text').value = '';
+  if (state.settings) {
+    const activeMode = normalizePackMode(state.pack.mode);
+    if (state.settings.doc.shelves?.[activeMode]?.present) {
+      state.settingsMode = activeMode;
+    } else if (!state.settings.doc.shelves?.[state.settingsMode]?.present) {
+      state.settingsMode = PACK_MODE.GENERAL;
+    }
+  }
   renderSettings();
   if (state.settings) {
     const style = state.settings.doc.inputStyle === InputStyle.ESCAPED ? OutputStyle.ESCAPED : OutputStyle.RAW;
@@ -3100,7 +3158,7 @@ function openSettings() {
   if (!$('dlg-settings').open) $('dlg-settings').showModal();
 }
 
-/** 讀取設定檔文字，將其中的卡包加入卡包庫 */
+/** 讀取設定檔文字，將其中的經典／簡報／動圖卡包加入卡包庫 */
 function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, mtimeMs = null, confirmMessage = null } = {}) {
   let doc;
   try {
@@ -3116,25 +3174,31 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
 
   change(`開啟設定檔「${fileName}」`);
   dropPristinePlaceholder();
-  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc, { fileName });
+  const { slots, slotsByMode, added, reused } = linkSettingsToLibrary(state.library, doc, { fileName });
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
-    state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
+    const firstEntryId = [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]
+      .flatMap((m) => slotsByMode[m] ?? [])
+      .find((x) => x.entryId)?.entryId ?? null;
+    state.library.activeId = firstEntryId;
   }
-  state.settings = { doc, fileName, filePath, mtimeMs: filePath ? mtimeMs : null, slots };
+  state.settings = { doc, fileName, filePath, mtimeMs: filePath ? mtimeMs : null, slots, slotsByMode };
   saveSettingsState();
   resetFilters();
   renderAll();
   saveNow();
-  const filled = doc.pages.filter((p) => !isEmptyPage(p)).length;
+  const summaryParts = [];
+  for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const s = doc.shelves?.[mode];
+    if (!s?.present) continue;
+    const filled = s.pages.filter((p) => !isEmptyPage(p)).length;
+    summaryParts.push(`${SHELF_SPECS[mode].label} ${filled}/${s.pages.length}`);
+  }
   const lines = [
-    `已開啟設定檔「${fileName}」：共 ${doc.pages.length} 個文字卡包欄位，其中 ${filled} 個有內容。` +
+    `已開啟設定檔「${fileName}」（${summaryParts.join('、')} 個有內容欄位）。` +
     (added ? `新增 ${added} 個卡包到列表` : '') +
     (added && reused ? '，' : '') +
     (reused ? `${reused} 個與列表中現有的卡包相同，直接沿用` : '') + '。',
   ];
-  if (doc.imageContentCount) {
-    lines.push(`設定檔中有 ${doc.imageContentCount} 個簡報卡包，目前無法編輯，下載設定檔時會原樣保留。`);
-  }
   notice(lines);
   if (open) openSettings();
   return true;
@@ -3148,7 +3212,7 @@ function unloadSettings() {
   renderSettings();
 }
 
-function slotIssues(slot, index, resolved) {
+function slotIssues(slot, index, resolved, mode) {
   const msgs = [];
   if (resolved.missing.includes(index)) {
     msgs.push({ level: 'warning', text: '對應的卡包已從列表刪除，將保留設定檔原本的內容。' });
@@ -3160,7 +3224,8 @@ function slotIssues(slot, index, resolved) {
   if (entry) {
     const errors = validatePack(entry.pack).filter((x) => x.severity === Severity.ERROR).length;
     if (errors) msgs.push({ level: 'error', text: `卡包有 ${errors} 個錯誤，遊戲可能無法使用。` });
-    const others = slotNumbersOf(entry.id).filter((n) => n !== index + 1);
+    const others = (state.settings.slotsByMode[mode] ?? [])
+      .flatMap((s, i) => (s.entryId === entry.id && i !== index ? [i + 1] : []));
     if (others.length) msgs.push({ level: 'warning', text: `與欄位 ${others.join('、')} 使用同一個卡包。` });
   }
   return msgs;
@@ -3172,12 +3237,17 @@ function renderSettings() {
   $('settings-loaded').hidden = !loaded;
   if (!loaded) return renderDesktopSettings();
 
-  const { doc, fileName, filePath, slots } = state.settings;
-  const resolved = resolveSlots(state.library, doc, slots);
+  const { doc, fileName, filePath, slotsByMode } = state.settings;
+  if (!doc.shelves?.[state.settingsMode]?.present) state.settingsMode = PACK_MODE.GENERAL;
+  const mode = state.settingsMode;
+  const spec = SHELF_SPECS[mode];
+  const slots = slotsByMode[mode] ?? [];
+  const allResolved = resolveAllSlots(state.library, doc, slotsByMode);
+  const resolved = allResolved[mode] ?? { pages: [], selected: [], missing: [], emptyEnabled: [] };
+
   $('settings-source').hidden = !(desktop && filePath);
   $('settings-source-path').textContent = filePath ?? '';
   if (desktop) {
-    // 桌面版以「儲存」取代下載；沒有來源路徑時（例如貼上或拖放開啟）只能另存新檔
     $('settings-download').hidden = true;
     $('settings-replace-hint').hidden = true;
     $('settings-save-hint').hidden = false;
@@ -3185,22 +3255,35 @@ function renderSettings() {
     $('settings-save-as').hidden = false;
     $('settings-save-as').classList.toggle('primary', !filePath);
   }
-  $('settings-info').textContent =
-    `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
-    (doc.imagePageCount ? `簡報卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
 
+  for (const m of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const present = Boolean(doc.shelves?.[m]?.present);
+    const filled = (slotsByMode[m] ?? []).filter((s) => Boolean(s.entryId)).length;
+    const btn = $('settings-mode-tabs').querySelector(`[data-settings-mode="${m}"]`);
+    if (btn) {
+      btn.disabled = !present;
+      btn.setAttribute('aria-selected', String(m === mode));
+      btn.title = present ? '' : `此設定檔不含${SHELF_SPECS[m].label}卡包欄位`;
+    }
+    $(`settings-count-${m}`).textContent = present ? `${filled}/${doc.shelves[m].pages.length}` : '—';
+  }
+
+  $('settings-info').textContent =
+    `設定檔「${fileName}」：目前編輯【${spec.label}模式】共 ${slots.length} 個欄位。為每個欄位選擇對應模式的卡包，勾選「啟用」會在遊戲中使用；儲存時所有模式會一併寫入。`;
+
+  const origPages = doc.shelves?.[mode]?.pages ?? [];
   $('slot-list').replaceChildren(...slots.map((slot, i) => {
-    const select = el('select', { 'aria-label': `欄位 ${i + 1} 的卡包`, dataset: { slot: i } });
+    const select = el('select', { 'aria-label': `${spec.label}欄位 ${i + 1} 的卡包`, dataset: { slot: i } });
     select.append(el('option', { value: '', textContent: '（空欄位）' }));
     if (resolved.missing.includes(i)) {
-      const label = doc.pages[i].label || '未命名';
+      const label = origPages[i]?.label || '未命名';
       select.append(el('option', { value: '__missing__', textContent: `（已刪除，保留原本內容：${label}）` }));
     }
     for (const entry of state.library.entries) {
-      if (isMediaPack(entry.pack)) continue; // 設定檔文字欄位僅允許經典模式卡包
+      if (normalizePackMode(entry.pack.mode) !== mode) continue;
       select.append(el('option', {
         value: entry.id,
-        textContent: `${packDisplayName(entry.pack)}（${entry.pack.questions.length} 題・${entry.pack.answers.length} 答）`,
+        textContent: `${packDisplayName(entry.pack)}（${packCountsText(entry.pack)}）`,
       }));
     }
     select.value = resolved.missing.includes(i) ? '__missing__' : (slot.entryId ?? '');
@@ -3212,7 +3295,7 @@ function renderSettings() {
       disabled: !slot.entryId || resolved.missing.includes(i),
       dataset: { slotEdit: i },
     });
-    const issues = slotIssues(slot, i, resolved);
+    const issues = slotIssues(slot, i, resolved, mode);
     const level = issues.some((x) => x.level === 'error') ? 'error' : 'warning';
     return el('li', { class: 'slot' },
       el('span', { class: 'slot-no', textContent: `欄位 ${i + 1}` }),
@@ -3224,15 +3307,19 @@ function renderSettings() {
   }));
 
   const warn = $('settings-warn');
-  const enabledCount = resolved.selected.length + (doc.community?.all.length ?? 0);
+  const communityIdsForMode = mode === PACK_MODE.IMAGE
+    ? (doc.community?.image ?? [])
+    : (mode === PACK_MODE.GIF ? (doc.community?.gif ?? []) : (doc.community?.general ?? doc.community?.all ?? []));
+  const enabledCount = resolved.selected.length + communityIdsForMode.length;
   warn.hidden = enabledCount > 0;
-  warn.textContent = enabledCount ? '' : '目前沒有任何啟用的文字卡包欄位。';
+  warn.textContent = enabledCount ? '' : `目前沒有任何啟用的${spec.label}卡包欄位。`;
   renderCommunitySummary(doc);
 }
 
 /** 設定檔中啟用的工作坊卡包（目前只顯示，不能在這裡切換） */
 function renderCommunitySummary(doc) {
-  const ids = doc.community?.all ?? [];
+  const c = doc.community ?? {};
+  const ids = [...new Set([...(c.all ?? []), ...(c.general ?? []), ...(c.image ?? []), ...(c.gif ?? [])])];
   $('settings-community').hidden = !ids.length && !desktop;
   $('settings-community-open').hidden = !desktop;
   if (!ids.length) {
@@ -3250,13 +3337,15 @@ function renderCommunitySummary(doc) {
 function onSlotChange(e) {
   const t = e.target;
   if (!state.settings) return;
+  const list = state.settings.slotsByMode[state.settingsMode];
+  if (!list) return;
   if (t.dataset.slot !== undefined) {
     if (t.value === '__missing__') return;
-    const slot = state.settings.slots[Number(t.dataset.slot)];
+    const slot = list[Number(t.dataset.slot)];
     slot.entryId = t.value || null;
     if (slot.entryId && !slot.enabled) slot.enabled = true;
   } else if (t.dataset.slotEnable !== undefined) {
-    state.settings.slots[Number(t.dataset.slotEnable)].enabled = t.checked;
+    list[Number(t.dataset.slotEnable)].enabled = t.checked;
   } else {
     return;
   }
@@ -3268,22 +3357,27 @@ function onSlotChange(e) {
 function onSlotEdit(e) {
   const btn = e.target.closest('[data-slot-edit]');
   if (!btn || !state.settings) return;
-  const slot = state.settings.slots[Number(btn.dataset.slotEdit)];
-  if (!slot.entryId || !getEntry(state.library, slot.entryId)) return;
+  const list = state.settings.slotsByMode[state.settingsMode];
+  const slot = list?.[Number(btn.dataset.slotEdit)];
+  if (!slot?.entryId || !getEntry(state.library, slot.entryId)) return;
   $('dlg-settings').close();
   if (slot.entryId !== state.entry.id) switchPack(slot.entryId);
 }
 
 function settingsOutput() {
-  const { doc, slots } = state.settings;
-  const { pages, selected } = resolveSlots(state.library, doc, slots);
+  const { doc, slotsByMode } = state.settings;
+  const resolved = resolveAllSlots(state.library, doc, slotsByMode);
+  const shelves = {};
+  for (const [mode, r] of Object.entries(resolved)) {
+    shelves[mode] = { pages: r.pages, selected: r.selected };
+  }
   const style = document.querySelector('input[name="settings-style"]:checked')?.value;
-  return buildSettings(doc, { pages, selected, style });
+  return buildSettings(doc, { shelves, style });
 }
 
 function settingsHasErrors() {
-  const { slots } = state.settings;
-  return slots.some((slot) => {
+  const { slotsByMode } = state.settings;
+  return Object.values(slotsByMode).flat().some((slot) => {
     const entry = slot.entryId ? getEntry(state.library, slot.entryId) : null;
     return entry && validatePack(entry.pack).some((x) => x.severity === Severity.ERROR);
   });
@@ -3400,20 +3494,21 @@ function multiMergeResult(entries) {
   return { pack, stats, placeholder };
 }
 
-/** 放入設定檔的結果 */
-function multiAssignResult(entries) {
+/** 放入設定檔的結果（依勾選卡包的模式放入對應欄位） */
+function multiAssignResult(entries, targetMode) {
   const mode = document.querySelector('input[name="multi-assign"]:checked')?.value ?? AssignMode.REPLACE;
-  return assignPacksToSlots(state.settings.slots, entries.map((e) => e.id), {
+  const baseSlots = state.settings.slotsByMode[targetMode] ?? [];
+  return assignPacksToSlots(baseSlots, entries.map((e) => e.id), {
     mode,
     enable: $('multi-enable').checked,
   });
 }
 
-function slotLabel(slot, index) {
+function slotLabel(slot, index, targetMode = PACK_MODE.GENERAL) {
   if (!slot.entryId) return null;
   const entry = getEntry(state.library, slot.entryId);
   if (entry) return packDisplayName(entry.pack);
-  return `（已刪除，保留原本內容：${state.settings.doc.pages[index]?.label || '未命名'}）`;
+  return `（已刪除，保留原本內容：${state.settings.doc.shelves?.[targetMode]?.pages[index]?.label || '未命名'}）`;
 }
 
 function updateMulti() {
@@ -3468,21 +3563,32 @@ function updateMulti() {
     $('multi-settings-none').hidden = loaded;
     $('multi-settings-loaded').hidden = !loaded;
     $('multi-style-group').hidden = !loaded;
+    const modes = new Set(entries.map((e) => normalizePackMode(e.pack.mode)));
+    const targetMode = modes.size === 1 ? [...modes][0] : null;
     if (!loaded) {
       ready = false;
-    } else if (entries.some((e) => isMediaPack(e.pack))) {
+    } else if (modes.size > 1) {
       ready = false;
-      warning = '遊戲設定檔文字卡包欄位僅支援「經典模式」卡包，請取消勾選簡報／動圖模式卡包。';
-    } else {
-      const { doc, fileName, slots } = state.settings;
-      const r = multiAssignResult(entries);
+      warning = '一次放入設定檔只能選擇同一模式（經典／簡報／動圖）的卡包，請分開操作。';
+      $('multi-settings-info').textContent = '';
+      $('multi-slot-preview').replaceChildren();
+    } else if (targetMode && !state.settings.doc.shelves?.[targetMode]?.present) {
+      ready = false;
+      warning = `此設定檔不包含「${SHELF_SPECS[targetMode].label}模式」卡包欄位，請先在遊戲中開啟最新版以產生該欄位。`;
+      $('multi-settings-info').textContent = '';
+      $('multi-slot-preview').replaceChildren();
+    } else if (targetMode) {
+      const { doc, fileName, slotsByMode } = state.settings;
+      const spec = SHELF_SPECS[targetMode];
+      const slots = slotsByMode[targetMode] ?? [];
+      const r = multiAssignResult(entries, targetMode);
       $('multi-settings-info').textContent =
-        `設定檔「${fileName}」共有 ${doc.pages.length} 個文字卡包欄位。下載或複製時，欄位對應會一併更新到「遊戲設定檔」。` +
+        `設定檔「${fileName}」共有 ${slots.length} 個【${spec.label}模式】欄位。下載或儲存時，欄位對應會一併更新到「遊戲設定檔」。` +
         (r.skipped.length ? `已有 ${r.skipped.length} 個勾選的卡包在欄位中，不會重複放入。` : '');
       $('multi-slot-preview').replaceChildren(...r.slots.map((slot, i) => {
         const before = slots[i] ?? { entryId: null, enabled: false };
         const changed = before.entryId !== slot.entryId || before.enabled !== slot.enabled;
-        const name = slotLabel(slot, i);
+        const name = slotLabel(slot, i, targetMode);
         return el('li', {},
           el('span', { class: 'slot-no', textContent: `欄位 ${i + 1}` }),
           el('span', { class: name ? (changed ? 'changed' : '') : 'empty', textContent: name ?? '（空欄位）' }),
@@ -3491,10 +3597,11 @@ function updateMulti() {
       }));
       if (r.overflow.length) {
         ready = false;
-        const free = mode === AssignMode.REPLACE ? doc.pages.length : r.placed.length;
+        const assignKind = document.querySelector('input[name="multi-assign"]:checked')?.value ?? AssignMode.REPLACE;
+        const free = assignKind === AssignMode.REPLACE ? slots.length : r.placed.length;
         showError($('multi-error'),
           `欄位不足：還有 ${r.overflow.length} 個卡包放不下（可用欄位 ${free} 個）。請減少勾選的卡包` +
-          (mode === AssignMode.FILL ? '、改用「依序放入欄位 1 起」' : '') + '，或改用「合併成一個卡包」。');
+          (assignKind === AssignMode.FILL ? '、改用「依序放入欄位 1 起」' : '') + '，或改用「合併成一個卡包」。');
         warning = null;
       }
     }
@@ -3516,13 +3623,23 @@ function multiOutput() {
     return { text: serializePack(pack, { style: multiStyle() }), fileName: `${safeFilename(pack.label)}.json`, kind: 'pack' };
   }
   if (!state.settings) return null;
-  const r = multiAssignResult(entries);
+  const modes = new Set(entries.map((e) => normalizePackMode(e.pack.mode)));
+  if (modes.size !== 1) return null;
+  const targetMode = [...modes][0];
+  if (!state.settings.doc.shelves?.[targetMode]?.present) return null;
+  const r = multiAssignResult(entries, targetMode);
   if (r.overflow.length) return null;
   if (entries.some((e) => packErrorCount(e.pack) > 0) &&
       !confirm('有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？')) return null;
-  const { pages, selected } = resolveSlots(state.library, state.settings.doc, r.slots);
-  const text = buildSettings(state.settings.doc, { pages, selected, style: multiStyle() });
-  state.settings.slots = r.slots;
+  const nextSlotsByMode = { ...state.settings.slotsByMode, [targetMode]: r.slots };
+  const resolved = resolveAllSlots(state.library, state.settings.doc, nextSlotsByMode);
+  const shelves = {};
+  for (const [m, res] of Object.entries(resolved)) {
+    shelves[m] = { pages: res.pages, selected: res.selected };
+  }
+  const text = buildSettings(state.settings.doc, { shelves, style: multiStyle() });
+  state.settings.slotsByMode = nextSlotsByMode;
+  state.settings.slots = nextSlotsByMode[PACK_MODE.GENERAL];
   saveSettingsState();
   renderPackList();
   updateMulti();
@@ -5730,6 +5847,12 @@ async function init() {
     if (!btn) return;
     state.workshopFilter = btn.dataset.workshopFilter;
     renderWorkshop();
+  });
+  $('settings-mode-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-settings-mode]');
+    if (!btn || btn.disabled) return;
+    state.settingsMode = btn.dataset.settingsMode;
+    renderSettings();
   });
   $('pack-list').addEventListener('click', (e) => {
     const btn = e.target.closest('.pack-item');

@@ -739,7 +739,7 @@
       <h2 id="dlg-settings-title">遊戲設定檔</h2>
 
       <div id="settings-empty" class="dialog-section">
-        <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的文字卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
+        <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的經典、簡報與動圖卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡儲存或下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
         <div id="desktop-settings" class="desktop-box" hidden>
           <p class="hint">Windows 桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；搜尋與讀取不會修改或上傳任何檔案。編輯完成後可以直接儲存回設定檔（每次儲存前都會再確認，並先備份原檔）。詳見<a href="https://github.com/pig23866/disasterpr-editor-tauri/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
           <ul class="found-list" id="desktop-found" hidden></ul>
@@ -768,6 +768,11 @@
           <button type="button" id="settings-reveal">在資料夾中顯示</button>
           <button type="button" id="settings-reload">重新讀取</button>
         </p>
+        <div class="mode-filter-bar" id="settings-mode-tabs" role="tablist" aria-label="設定檔卡包模式">
+          <button type="button" role="tab" data-settings-mode="general" aria-selected="true">經典 <span class="badge" id="settings-count-general">0</span></button>
+          <button type="button" role="tab" data-settings-mode="image" aria-selected="false">簡報 <span class="badge" id="settings-count-image">0</span></button>
+          <button type="button" role="tab" data-settings-mode="gif" aria-selected="false">動圖 <span class="badge" id="settings-count-gif">0</span></button>
+        </div>
         <ol class="slot-list" id="slot-list"></ol>
         <div class="settings-warn" id="settings-warn" role="alert" hidden></div>
         <p class="hint community-summary" id="settings-community" hidden>

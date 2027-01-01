@@ -16,22 +16,57 @@
 import {
   CardPackError,
   OutputStyle,
+  PACK_MODE,
+  createImageAnswer,
   createPack,
   createQuestion,
   detectInputStyle,
   escapeNonAscii,
+  imageAnswerKey,
+  imageQuestionKey,
+  isMediaPack,
+  normalizePackMode,
   nowTimestamp,
 } from './cardpack.js';
 import { addPack, getEntry, createOrigin, OriginType } from './library.js';
 
 export const DECK_SHELF_KEY = 'deckShelfData';
 export const IMAGE_DECK_SHELF_KEY = 'imageDeckShelfData';
+export const GIF_DECK_SHELF_KEY = 'gifDeckShelfData';
 export const SELECTED_DECKS_KEY = 'selectedCustomDeckIndices';
-/** 啟用的工作坊卡包：整體、文字卡、圖片卡 */
+export const SELECTED_IMAGE_DECKS_KEY = 'selectedImageCustomDeckIndices';
+export const SELECTED_GIF_DECKS_KEY = 'selectedGifCustomDeckIndices';
+
+export const SHELF_SPECS = Object.freeze({
+  [PACK_MODE.GENERAL]: Object.freeze({
+    mode: PACK_MODE.GENERAL,
+    shelfKey: DECK_SHELF_KEY,
+    selectedKey: SELECTED_DECKS_KEY,
+    isMedia: false,
+    label: '經典',
+  }),
+  [PACK_MODE.IMAGE]: Object.freeze({
+    mode: PACK_MODE.IMAGE,
+    shelfKey: IMAGE_DECK_SHELF_KEY,
+    selectedKey: SELECTED_IMAGE_DECKS_KEY,
+    isMedia: true,
+    label: '簡報',
+  }),
+  [PACK_MODE.GIF]: Object.freeze({
+    mode: PACK_MODE.GIF,
+    shelfKey: GIF_DECK_SHELF_KEY,
+    selectedKey: SELECTED_GIF_DECKS_KEY,
+    isMedia: true,
+    label: '動圖',
+  }),
+});
+
+/** 啟用的工作坊卡包：整體、經典、簡報、動圖 */
 export const COMMUNITY_KEYS = Object.freeze({
   all: 'selectedCommunityFileIds',
   general: 'selectedCommunityGeneralFileIds',
   image: 'selectedCommunityImageFileIds',
+  gif: 'selectedCommunityGifFileIds',
 });
 
 /* ------------------------------------------------------------------ */
@@ -163,11 +198,32 @@ function normalizePage(page, index) {
   return page;
 }
 
+/** 驗證並正規化設定檔中的一個簡報／動圖卡包欄位 */
+function normalizeMediaPage(page, index, modeLabel = '簡報') {
+  const where = `${modeLabel}第 ${index + 1} 個卡包欄位`;
+  if (!page || typeof page !== 'object' || Array.isArray(page)) throw new CardPackError(`${where}格式不正確`);
+  const label = page.label ?? '';
+  if (typeof label !== 'string') throw new CardPackError(`${where}的 label 必須是字串`);
+  const questions = page.questions ?? [];
+  if (!Array.isArray(questions) || questions.some((q) => typeof q !== 'string')) {
+    throw new CardPackError(`${where}的 questions 必須是字串陣列`);
+  }
+  const answers = page.answers ?? [];
+  if (!Array.isArray(answers)) throw new CardPackError(`${where}的 answers 必須是陣列`);
+  answers.forEach((a, ai) => {
+    if (!a || typeof a !== 'object') throw new CardPackError(`${where}的第 ${ai + 1} 張圖片卡格式不正確`);
+  });
+  return page;
+}
+
+function parseSelectedIndices(rawSelected, maxLen) {
+  return Array.isArray(rawSelected)
+    ? rawSelected.filter((n) => Number.isInteger(n) && n >= 0 && n < maxLen)
+    : [];
+}
+
 /**
- * 解析遊戲設定檔文字。
- * @param {string} text
- * @returns {{text: string, data: object, shelf: object, pages: object[], selected: number[], inputStyle: string, imagePageCount: number, imageContentCount: number, community: {all: string[], general: string[], image: string[]}}}
- * @throws {CardPackError}
+ * 解析遊戲設定檔文字（完整支援經典 deckShelfData、簡報 imageDeckShelfData、動圖 gifDeckShelfData）。
  */
 export function parseSettings(text) {
   if (typeof text !== 'string') throw new CardPackError('輸入必須是文字');
@@ -181,37 +237,48 @@ export function parseSettings(text) {
   if (!looksLikeSettings(data)) {
     throw new CardPackError(`找不到 ${DECK_SHELF_KEY} 欄位，看起來不是遊戲設定檔`);
   }
-  // 確認可掃描（理論上合法 JSON 一定可以）
   const members = scanTopLevelMembers(clean);
 
-  const shelf = parseShelf(data[DECK_SHELF_KEY], DECK_SHELF_KEY);
-  const pages = shelf.pages.map(normalizePage);
+  const generalShelf = parseShelf(data[DECK_SHELF_KEY], DECK_SHELF_KEY);
+  const generalPages = generalShelf.pages.map(normalizePage);
+  const generalSelected = parseSelectedIndices(data[SELECTED_DECKS_KEY], generalPages.length);
 
-  const rawSelected = data[SELECTED_DECKS_KEY] ?? [];
-  const selected = Array.isArray(rawSelected)
-    ? rawSelected.filter((n) => Number.isInteger(n) && n >= 0 && n < pages.length)
-    : [];
+  const shelves = {
+    [PACK_MODE.GENERAL]: {
+      present: true,
+      shelf: generalShelf,
+      pages: generalPages,
+      selected: generalSelected,
+    },
+  };
 
-  let imagePageCount = 0;
-  let imageContentCount = 0;
-  if (typeof data[IMAGE_DECK_SHELF_KEY] === 'string') {
-    try {
-      const imageShelf = JSON.parse(data[IMAGE_DECK_SHELF_KEY]);
-      const imagePages = Array.isArray(imageShelf?.pages) ? imageShelf.pages : [];
-      imagePageCount = imagePages.length;
-      imageContentCount = imagePages.filter((p) => !isEmptyPage(p)).length;
-    } catch { /* 圖片卡包不支援，略過 */ }
+  for (const mode of [PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const spec = SHELF_SPECS[mode];
+    if (typeof data[spec.shelfKey] === 'string') {
+      const shelf = parseShelf(data[spec.shelfKey], spec.shelfKey);
+      const pages = shelf.pages.map((p, idx) => normalizeMediaPage(p, idx, spec.label));
+      const selected = parseSelectedIndices(data[spec.selectedKey], pages.length);
+      shelves[mode] = { present: true, shelf, pages, selected };
+    } else {
+      shelves[mode] = { present: false, shelf: null, pages: [], selected: [] };
+    }
   }
+
+  const imagePages = shelves[PACK_MODE.IMAGE].pages;
+  const gifPages = shelves[PACK_MODE.GIF].pages;
 
   return {
     text: clean,
     data,
-    shelf,
-    pages,
-    selected,
+    shelf: generalShelf,
+    pages: generalPages,
+    selected: generalSelected,
+    shelves,
     inputStyle: detectInputStyle(clean),
-    imagePageCount,
-    imageContentCount,
+    imagePageCount: imagePages.length,
+    imageContentCount: imagePages.filter((p) => !isEmptyPage(p)).length,
+    gifPageCount: gifPages.length,
+    gifContentCount: gifPages.filter((p) => !isEmptyPage(p)).length,
     community: parseCommunitySelection(clean, members),
   };
 }
@@ -237,7 +304,11 @@ export function communityStatus(doc, fileId) {
   const id = String(fileId);
   const c = doc?.community;
   if (!c) return null;
-  return { enabled: c.all.includes(id), general: c.general.includes(id), image: c.image.includes(id) };
+  const general = c.general?.includes(id) ?? false;
+  const image = c.image?.includes(id) ?? false;
+  const gif = c.gif?.includes(id) ?? false;
+  const all = c.all?.includes(id) ?? false;
+  return { enabled: all || general || image || gif, general, image, gif };
 }
 
 /* ------------------------------------------------------------------ */
@@ -300,26 +371,96 @@ function replaceMember(text, key, rawValue) {
   return `${before}${sep}${JSON.stringify(key)}:${rawValue}${text.slice(end)}`;
 }
 
-/**
- * 產生修改後的設定檔文字。只替換文字卡包欄位與啟用清單，其他內容逐字元保留。
- * @param {ReturnType<typeof parseSettings>} doc parseSettings 的結果
- * @param {{pages: object[], selected: number[], style?: 'escaped'|'raw'}} changes
- *   style 未指定時沿用原檔案的格式
- */
-export function buildSettings(doc, { pages, selected, style } = {}) {
-  const outPages = pages ?? doc.pages;
-  if (outPages.length !== doc.pages.length) {
-    throw new CardPackError('卡包欄位數量必須與原設定檔相同');
-  }
-  const shelf = { ...doc.shelf, pages: outPages };
-  const indices = [...new Set(selected ?? doc.selected)]
-    .filter((n) => Number.isInteger(n) && n >= 0 && n < outPages.length)
-    .sort((a, b) => a - b);
+/** 將設定檔的簡報／動圖卡包欄位轉換為卡包（保留 fileName / gsUrl / publicUrl / timestampMs） */
+export function mediaPageToPack(page, { createdAt = nowTimestamp(), mode = PACK_MODE.IMAGE } = {}) {
+  const normalizedMode = normalizePackMode(mode) === PACK_MODE.GIF ? PACK_MODE.GIF : PACK_MODE.IMAGE;
+  const pack = createPack({ label: page.label ?? '', createdAt, mode: normalizedMode });
+  pack.imageQuestions = [...(page.questions ?? [])];
+  pack.imageAnswers = (page.answers ?? []).map((a) => {
+    const url = String(a?.publicUrl || a?.url || '');
+    const card = createImageAnswer(url, a?.width, a?.height);
+    if (typeof a?.fileName === 'string') card.fileName = a.fileName;
+    if (typeof a?.gsUrl === 'string') card.gsUrl = a.gsUrl;
+    if (typeof a?.publicUrl === 'string') card.publicUrl = a.publicUrl;
+    if (typeof a?.timestampMs === 'number' && Number.isFinite(a.timestampMs)) card.timestampMs = a.timestampMs;
+    return card;
+  });
+  return pack;
+}
 
+/** 將簡報／動圖卡包轉換為設定檔的卡包欄位（符合 DisasterPRPlus 遊戲格式） */
+export function packToMediaPage(pack) {
+  const now = Date.now();
+  return {
+    label: pack.label ?? '',
+    answers: (pack.imageAnswers ?? []).map((card) => {
+      const publicUrl = String(card?.url || card?.publicUrl || '');
+      return {
+        fileName: typeof card?.fileName === 'string' ? card.fileName : '',
+        width: Number(card?.width) > 0 ? Math.round(Number(card.width)) : 500,
+        height: Number(card?.height) > 0 ? Math.round(Number(card.height)) : 500,
+        gsUrl: typeof card?.gsUrl === 'string' ? card.gsUrl : '',
+        publicUrl,
+        timestampMs: typeof card?.timestampMs === 'number' && Number.isFinite(card.timestampMs) ? card.timestampMs : now,
+      };
+    }),
+    questions: [...(pack.imageQuestions ?? [])],
+  };
+}
+
+/** 簡報／動圖卡包欄位的內容比對鍵 */
+export function mediaPageContentKey(page, mode = PACK_MODE.IMAGE) {
+  const normMode = normalizePackMode(mode) === PACK_MODE.GIF ? PACK_MODE.GIF : PACK_MODE.IMAGE;
+  return JSON.stringify({
+    mode: normMode,
+    label: page?.label ?? '',
+    questions: (page?.questions ?? []).map(imageQuestionKey),
+    answers: (page?.answers ?? []).map((a) => String(a?.publicUrl || a?.url || '').trim()),
+  });
+}
+
+function packMediaContentKey(pack) {
+  const normMode = normalizePackMode(pack?.mode) === PACK_MODE.GIF ? PACK_MODE.GIF : PACK_MODE.IMAGE;
+  return JSON.stringify({
+    mode: normMode,
+    label: pack?.label ?? '',
+    questions: (pack?.imageQuestions ?? []).map(imageQuestionKey),
+    answers: (pack?.imageAnswers ?? []).map(imageAnswerKey),
+  });
+}
+
+/**
+ * 產生修改後的設定檔文字。只替換有變更的模式欄位與啟用清單，其他內容逐字元保留。
+ * 支援舊介面 `{ pages, selected, style }`（僅經典），以及新介面 `{ shelves: { general, image, gif }, style }`。
+ */
+export function buildSettings(doc, { pages, selected, shelves, style } = {}) {
   let text = doc.text;
   if (doc.inputStyle === 'escaped') text = unescapeNonAscii(text);
-  text = replaceMember(text, DECK_SHELF_KEY, JSON.stringify(JSON.stringify(shelf)));
-  text = replaceMember(text, SELECTED_DECKS_KEY, JSON.stringify(indices));
+
+  const updates = {};
+  if (shelves && typeof shelves === 'object') {
+    for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+      if (shelves[mode]) updates[mode] = shelves[mode];
+    }
+  } else {
+    updates[PACK_MODE.GENERAL] = { pages: pages ?? doc.pages, selected: selected ?? doc.selected };
+  }
+
+  for (const [mode, change] of Object.entries(updates)) {
+    const spec = SHELF_SPECS[mode];
+    const orig = doc.shelves?.[mode];
+    if (!spec || !orig?.present) continue;
+    const outPages = change.pages ?? orig.pages;
+    if (outPages.length !== orig.pages.length) {
+      throw new CardPackError(`${spec.label}卡包欄位數量必須與原設定檔相同`);
+    }
+    const shelfObj = { ...orig.shelf, pages: outPages };
+    const indices = [...new Set(change.selected ?? orig.selected)]
+      .filter((n) => Number.isInteger(n) && n >= 0 && n < outPages.length)
+      .sort((a, b) => a - b);
+    text = replaceMember(text, spec.shelfKey, JSON.stringify(JSON.stringify(shelfObj)));
+    text = replaceMember(text, spec.selectedKey, JSON.stringify(indices));
+  }
 
   const targetStyle = style ?? (doc.inputStyle === 'escaped' ? OutputStyle.ESCAPED : OutputStyle.RAW);
   if (targetStyle === OutputStyle.ESCAPED) return escapeNonAscii(text);
@@ -332,62 +473,86 @@ export function buildSettings(doc, { pages, selected, style } = {}) {
 /* ------------------------------------------------------------------ */
 
 /**
- * 將設定檔中有內容的卡包欄位加入卡包庫，並回傳每個欄位對應的卡包項目。
- * 卡包庫中已有相同內容（名稱、題目、答案皆相同）的卡包時會直接沿用，不會重複新增。
- * @param {object} library 卡包庫（library.js）
- * @param {ReturnType<typeof parseSettings>} doc
- * @param {{fileName?: string}} [options] fileName：記錄在新卡包的來源中
- * @returns {{slots: {entryId: string|null, enabled: boolean}[], added: number, reused: number}}
+ * 將設定檔中所有模式（經典、簡報、動圖）有內容的卡包欄位加入卡包庫，並回傳各模式欄位對應。
  */
 export function linkSettingsToLibrary(library, doc, { fileName = 'settings.json' } = {}) {
-  const existing = new Map();
+  const existingGeneral = new Map();
+  const existingMedia = new Map();
   for (const entry of library.entries) {
-    const key = pageContentKey(packToPage(entry.pack));
-    if (!existing.has(key)) existing.set(key, entry);
+    if (isMediaPack(entry.pack)) {
+      const k = packMediaContentKey(entry.pack);
+      if (!existingMedia.has(k)) existingMedia.set(k, entry);
+    } else {
+      const k = pageContentKey(packToPage(entry.pack));
+      if (!existingGeneral.has(k)) existingGeneral.set(k, entry);
+    }
   }
+
+  const slotsByMode = {
+    [PACK_MODE.GENERAL]: [],
+    [PACK_MODE.IMAGE]: [],
+    [PACK_MODE.GIF]: [],
+  };
+  const addedByMode = { [PACK_MODE.GENERAL]: 0, [PACK_MODE.IMAGE]: 0, [PACK_MODE.GIF]: 0 };
+  const reusedByMode = { [PACK_MODE.GENERAL]: 0, [PACK_MODE.IMAGE]: 0, [PACK_MODE.GIF]: 0 };
   let added = 0;
   let reused = 0;
-  const slots = doc.pages.map((page, i) => {
-    const enabled = doc.selected.includes(i);
-    if (isEmptyPage(page)) return { entryId: null, enabled };
-    const key = pageContentKey(page);
-    let entry = existing.get(key);
-    if (entry) {
-      reused += 1;
-    } else {
-      entry = addPack(library, pageToPack(page), {
-        activate: false,
-        origin: createOrigin(OriginType.SETTINGS, `${fileName}・欄位 ${i + 1}`),
-      });
-      existing.set(key, entry);
-      added += 1;
-    }
-    return { entryId: entry.id, enabled };
-  });
-  return { slots, added, reused };
+
+  for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    const spec = SHELF_SPECS[mode];
+    const shelfInfo = doc.shelves?.[mode];
+    if (!shelfInfo?.present) continue;
+    slotsByMode[mode] = shelfInfo.pages.map((page, i) => {
+      const enabled = shelfInfo.selected.includes(i);
+      if (isEmptyPage(page)) return { entryId: null, enabled };
+      const map = spec.isMedia ? existingMedia : existingGeneral;
+      const key = spec.isMedia ? mediaPageContentKey(page, mode) : pageContentKey(page);
+      let entry = map.get(key);
+      if (entry) {
+        reused += 1;
+        reusedByMode[mode] += 1;
+      } else {
+        const pack = spec.isMedia ? mediaPageToPack(page, { mode }) : pageToPack(page);
+        entry = addPack(library, pack, {
+          activate: false,
+          origin: createOrigin(OriginType.SETTINGS, `${fileName}・${spec.label}欄位 ${i + 1}`),
+        });
+        map.set(key, entry);
+        added += 1;
+        addedByMode[mode] += 1;
+      }
+      return { entryId: entry.id, enabled };
+    });
+  }
+
+  return {
+    slots: slotsByMode[PACK_MODE.GENERAL],
+    slotsByMode,
+    added,
+    reused,
+    addedByMode,
+    reusedByMode,
+  };
 }
 
 /**
- * 依欄位對應產生設定檔的卡包欄位與啟用清單。
- * - 對應的卡包存在：使用卡包目前的內容
- * - 對應的卡包已被刪除：保留設定檔原本的內容（列在 missing）
- * - 沒有對應：空欄位
- * 空欄位即使勾選啟用也不會列入啟用清單（列在 emptyEnabled）。
- * @returns {{pages: object[], selected: number[], missing: number[], emptyEnabled: number[]}}
+ * 依指定模式的欄位對應產生設定檔的卡包欄位與啟用清單。
  */
-export function resolveSlots(library, doc, slots) {
+export function resolveSlots(library, doc, slots, mode = PACK_MODE.GENERAL) {
+  const spec = SHELF_SPECS[mode] ?? SHELF_SPECS[PACK_MODE.GENERAL];
+  const origPages = doc.shelves?.[spec.mode]?.pages ?? (spec.mode === PACK_MODE.GENERAL ? doc.pages : []);
   const missing = [];
   const emptyEnabled = [];
   const selected = [];
-  const pages = doc.pages.map((original, i) => {
-    const slot = slots[i] ?? { entryId: null, enabled: false };
+  const pages = origPages.map((original, i) => {
+    const slot = slots?.[i] ?? { entryId: null, enabled: false };
     let page;
     if (slot.entryId === null) {
       page = emptyPage();
     } else {
       const entry = getEntry(library, slot.entryId);
       if (entry) {
-        page = packToPage(entry.pack);
+        page = spec.isMedia ? packToMediaPage(entry.pack) : packToPage(entry.pack);
       } else {
         missing.push(i);
         page = original;
@@ -400,6 +565,16 @@ export function resolveSlots(library, doc, slots) {
     return page;
   });
   return { pages, selected, missing, emptyEnabled };
+}
+
+/** 一次解析設定檔中所有存在模式的欄位 */
+export function resolveAllSlots(library, doc, slotsByMode) {
+  const out = {};
+  for (const mode of [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF]) {
+    if (!doc.shelves?.[mode]?.present) continue;
+    out[mode] = resolveSlots(library, doc, slotsByMode?.[mode] ?? [], mode);
+  }
+  return out;
 }
 
 /** 將多個卡包放入設定檔欄位的方式 */
