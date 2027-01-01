@@ -5387,6 +5387,7 @@ async function init() {
 
   initDesktop();
   bindMobileTopbarAutoHide();
+  initPwa();
   (window.tauriAppInfo ?? desktop?.info)?.()
     .then((info) => {
       if (info?.version) document.body.dataset.version = info.version;
@@ -5439,6 +5440,48 @@ function bindMobileTopbarAutoHide() {
   };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMqChange);
   else if (typeof mq.addListener === 'function') mq.addListener(onMqChange);
+}
+
+function initPwa() {
+  if (window.tauriStorage || window.__TAURI__) return;
+  if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return;
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  }
+
+  const installBtn = $('btn-install-pwa');
+  if (!installBtn) return;
+
+  let deferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBtn.hidden = false;
+  });
+
+  installBtn.addEventListener('click', async () => {
+    if (!deferredPrompt) return;
+    installBtn.disabled = true;
+    try {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        installBtn.hidden = true;
+      }
+    } catch {
+      // 忽略瀏覽器取消或安裝錯誤
+    } finally {
+      deferredPrompt = null;
+      installBtn.disabled = false;
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    installBtn.hidden = true;
+    toast('已安裝為應用程式');
+  });
 }
 
 init();

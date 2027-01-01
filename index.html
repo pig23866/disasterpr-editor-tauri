@@ -6,6 +6,12 @@
   <title>災難公關卡包編輯器</title>
   <meta name="description" content="編輯災難公關遊戲的文字卡包，支援遊戲匯入／匯出格式。">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="192x192" href="assets/icon-192.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="災難公關編輯器">
   <meta name="theme-color" content="#286679">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,6 +34,7 @@
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
       <button type="button" id="btn-backup" title="匯出或還原完整系統資料備份（所有卡包、試玩紀錄與設定）">備份資料</button>
+      <button type="button" id="btn-install-pwa" hidden title="將網頁版安裝到裝置桌面">⬇ 安裝 App</button>
       <button type="button" id="btn-update" hidden>檢查更新</button>
     </nav>
   </header>
