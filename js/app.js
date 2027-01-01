@@ -4407,9 +4407,7 @@ function updateGamePopoverSummary() {
 function renderGamePackButton() {
   const count = state.gameSelectedPackIds.length;
   $('game-mode-label').textContent = gameModeDisplayName(state.gameMode, state.gameVariant);
-  $('game-title').textContent = count > 1
-    ? `📦 選卡包 (${count})`
-    : `📦 ${getGamePackLabel()}`;
+  $('game-title').textContent = `📦 選卡包 (${count})`;
 }
 
 function renderColoredSpan(raw, className = '') {
