@@ -117,13 +117,22 @@ export function createLibrary() {
   return { version: LIBRARY_VERSION, activeId: null, entries: [] };
 }
 
+function normalizeWorkshopSnapshot(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.pack || typeof raw.pack !== 'object') return null;
+  const at = typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : null;
+  return { pack: structuredClone(raw.pack), at };
+}
+
 /**
  * 建立卡包項目。
  * @param {object} pack 卡包
- * @param {{importedStyle?: string|null, origin?: object}} [options] importedStyle：匯入時偵測到的格式；origin：來源記錄
+ * @param {{importedStyle?: string|null, origin?: object, workshopSnapshot?: object|null}} [options]
  */
-export function createEntry(pack, { importedStyle = null, origin = createOrigin(OriginType.UNKNOWN, '', { at: null }) } = {}) {
-  return { id: generateId(), importedStyle, updatedAt: Date.now(), origin: normalizeOrigin(origin), pack };
+export function createEntry(pack, { importedStyle = null, origin = createOrigin(OriginType.UNKNOWN, '', { at: null }), workshopSnapshot = null } = {}) {
+  const entry = { id: generateId(), importedStyle, updatedAt: Date.now(), origin: normalizeOrigin(origin), pack };
+  const snap = normalizeWorkshopSnapshot(workshopSnapshot);
+  if (snap) entry.workshopSnapshot = snap;
+  return entry;
 }
 
 /** 依 ID 取得項目 */
@@ -234,13 +243,18 @@ export function serializeLibrary(library) {
   return JSON.stringify({
     version: LIBRARY_VERSION,
     activeId: library.activeId,
-    entries: library.entries.map((e) => ({
-      id: e.id,
-      importedStyle: e.importedStyle ?? null,
-      updatedAt: e.updatedAt,
-      origin: normalizeOrigin(e.origin),
-      pack: toJSON(e.pack),
-    })),
+    entries: library.entries.map((e) => {
+      const item = {
+        id: e.id,
+        importedStyle: e.importedStyle ?? null,
+        updatedAt: e.updatedAt,
+        origin: normalizeOrigin(e.origin),
+        pack: toJSON(e.pack),
+      };
+      const snap = normalizeWorkshopSnapshot(e.workshopSnapshot);
+      if (snap) item.workshopSnapshot = snap;
+      return item;
+    }),
   });
 }
 
@@ -272,13 +286,16 @@ export function parseLibrary(text) {
       let id = typeof raw.id === 'string' && raw.id ? raw.id : generateId();
       if (seen.has(id)) id = generateId();
       seen.add(id);
-      library.entries.push({
+      const entry = {
         id,
         importedStyle: typeof raw.importedStyle === 'string' ? raw.importedStyle : null,
         updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
         origin: normalizeOrigin(raw.origin),
         pack,
-      });
+      };
+      const snap = normalizeWorkshopSnapshot(raw.workshopSnapshot);
+      if (snap) entry.workshopSnapshot = snap;
+      library.entries.push(entry);
     } catch {
       skipped += 1;
     }

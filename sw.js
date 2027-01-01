@@ -1,4 +1,4 @@
-const CACHE_NAME = 'disasterpr-editor-v1.3.2';
+const CACHE_NAME = 'disasterpr-editor-v1.4.0';
 const APP_SHELL = [
   './',
   './index.html',
