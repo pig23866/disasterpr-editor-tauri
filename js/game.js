@@ -458,7 +458,9 @@ export function computeWhiteboardFontSize(text, { isImage = false } = {}) {
     if (len <= 18) return 2.0;
     if (len <= 28) return 1.65;
     if (len <= 44) return 1.4;
-    return 1.2;
+    if (len <= 80) return 1.15;
+    if (len <= 150) return 0.98;
+    return 0.84;
   }
   if (len <= 8) return 2.95;
   if (len <= 14) return 2.55;
@@ -466,7 +468,10 @@ export function computeWhiteboardFontSize(text, { isImage = false } = {}) {
   if (len <= 32) return 1.8;
   if (len <= 46) return 1.52;
   if (len <= 64) return 1.32;
-  return 1.15;
+  if (len <= 100) return 1.12;
+  if (len <= 160) return 0.96;
+  if (len <= 240) return 0.86;
+  return 0.78;
 }
 
 /**

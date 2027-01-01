@@ -5264,12 +5264,14 @@ function renderGameView() {
   } else if (variant === 'reverse') {
     cardNodes = hand.map((item, idx) => {
       const text = media ? String(item) : questionToText(item);
+      const lenCls = text.length > 64 ? ' is-very-long' : (text.length > 28 ? ' is-long' : '');
+      const span = el('span', { class: 'game-card-text', textContent: text });
       const cardBtn = el('button', {
         type: 'button',
-        class: `game-answer-card${shouldAnimateDeal ? ' dealing' : ''}`,
+        class: `game-answer-card${lenCls}${shouldAnimateDeal ? ' dealing' : ''}`,
         disabled: isSubmitted || slotsFull,
-        textContent: text,
-      });
+        title: text.length > 28 ? text : '',
+      }, span);
       if (shouldAnimateDeal) cardBtn.style.setProperty('--card-i', String(idx));
       const setHover = (on) => {
         if (isSubmitted || slotsFull) return;
@@ -5296,12 +5298,14 @@ function renderGameView() {
   } else {
     cardNodes = hand.map((ans, idx) => {
       const parsed = parseColoredText(ans);
-      const span = el('span', { textContent: parsed.text });
+      const lenCls = parsed.text.length > 64 ? ' is-very-long' : (parsed.text.length > 28 ? ' is-long' : '');
+      const span = el('span', { class: 'game-card-text', textContent: parsed.text });
       if (parsed.color) span.style.color = parsed.color;
       const cardBtn = el('button', {
         type: 'button',
-        class: `game-answer-card${shouldAnimateDeal ? ' dealing' : ''}`,
+        class: `game-answer-card${lenCls}${shouldAnimateDeal ? ' dealing' : ''}`,
         disabled: isSubmitted || slotsFull,
+        title: parsed.text.length > 28 ? parsed.text : '',
       }, span);
       if (shouldAnimateDeal) cardBtn.style.setProperty('--card-i', String(idx));
       cardBtn.addEventListener('click', () => {

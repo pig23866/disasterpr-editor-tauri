@@ -75,7 +75,7 @@
 GET https://api.github.com/repos/pig23866/disasterpr-editor-tauri/releases/latest
 ```
 
-請求僅包含程式名稱與版本號所組成的 `User-Agent`（例如 `disasterpr-editor-tauri/1.6.0`）與標準 HTTP 連線標頭，**不包含**任何 Cookie、登入憑證、卡包內容、設定檔路徑、作業系統帳號或裝置識別碼。
+請求僅包含程式名稱與版本號所組成的 `User-Agent`（例如 `disasterpr-editor-tauri/1.6.1`）與標準 HTTP 連線標頭，**不包含**任何 Cookie、登入憑證、卡包內容、設定檔路徑、作業系統帳號或裝置識別碼。
 
 與一般網路連線相同，GitHub 會收到連線的 **IP 位址**，並可能依其政策記錄存取日誌。詳情請參閱 [GitHub 隱私權聲明](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement)。本專案開發者無法取得這些紀錄。
 
