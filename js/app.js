@@ -934,14 +934,17 @@ function imageAnswerRow(card, i) {
     loadingHint.textContent = '圖片無法載入';
   });
 
-  const actionControl = selecting
-    ? el('input', {
-        type: 'checkbox',
-        class: 'batch-check',
-        checked: selected,
-        'aria-label': `選取第 ${i + 1} 張圖片卡`,
-      })
-    : deleteButton(`刪除第 ${i + 1} 張圖片卡`);
+  const urlEditUnlocked = Boolean(state.imageUrlEditUnlocked);
+  const actionControl = !urlEditUnlocked
+    ? null
+    : (selecting
+      ? el('input', {
+          type: 'checkbox',
+          class: 'batch-check',
+          checked: selected,
+          'aria-label': `選取第 ${i + 1} 張圖片卡`,
+        })
+      : deleteButton(`刪除第 ${i + 1} 張圖片卡`));
 
   const urlInput = el('input', {
     type: 'text',
@@ -970,15 +973,13 @@ function imageAnswerRow(card, i) {
     dataset: { role: 'image-answer-height' },
   });
 
-  const urlEditUnlocked = Boolean(state.imageUrlEditUnlocked);
+  const headChildren = [el('span', { class: 'idx', textContent: `#${i + 1}` })];
+  if (actionControl) headChildren.push(actionControl);
   return el('li', {
-    class: `image-card-item${selecting ? ' selectable' : ''}${selecting && selected ? ' is-selected' : ''}${urlEditUnlocked ? '' : ' is-url-locked'}`,
+    class: `image-card-item${selecting && urlEditUnlocked ? ' selectable' : ''}${selecting && urlEditUnlocked && selected ? ' is-selected' : ''}${urlEditUnlocked ? '' : ' is-url-locked'}`,
     dataset: { index: i },
   },
-    el('div', { class: 'image-card-head' },
-      el('span', { class: 'idx', textContent: `#${i + 1}` }),
-      actionControl,
-    ),
+    el('div', { class: 'image-card-head' }, ...headChildren),
     el('div', { class: 'image-thumb-wrap' }, loadingHint, img),
     el('div', { class: 'image-card-fields', hidden: !urlEditUnlocked },
       urlInput,
@@ -990,12 +991,26 @@ function imageAnswerRow(card, i) {
 
 function syncImageUrlEditUI() {
   const unlocked = Boolean(state.imageUrlEditUnlocked);
+  if (!unlocked && state.selectionMode['image-answers']) {
+    state.selectionMode['image-answers'] = false;
+    state.selectedIndices['image-answers'].clear();
+  }
   const btn = $('toggle-edit-image-urls');
   if (btn) {
-    btn.textContent = unlocked ? '隱藏圖片連結編輯' : '編輯圖片連結';
+    btn.textContent = unlocked ? '隱藏圖片編輯' : '啟用圖片編輯';
     btn.classList.toggle('active', unlocked);
     btn.setAttribute('aria-pressed', String(unlocked));
   }
+  const addForm = $('add-image-answer-form');
+  if (addForm) addForm.hidden = !unlocked;
+  const addErr = $('add-image-answer-error');
+  if (addErr && !unlocked) addErr.hidden = true;
+  const selBtn = $('select-mode-image-answers');
+  if (selBtn) selBtn.hidden = !unlocked;
+  const bulkBtn = $('bulk-image-answers');
+  if (bulkBtn) bulkBtn.hidden = !unlocked;
+  const batchBar = $('batch-bar-image-answers');
+  if (batchBar && !unlocked) batchBar.hidden = true;
   const warn = $('image-url-edit-warning');
   if (warn) warn.hidden = !unlocked;
 }
@@ -1008,7 +1023,9 @@ function renderImageAnswers() {
   $('image-answer-list').replaceChildren(...visible.map((i) => imageAnswerRow(state.pack.imageAnswers[i], i)));
   const emptyNode = $('image-answers-empty');
   if (state.pack.imageAnswers.length === 0) {
-    emptyNode.textContent = '還沒有圖片卡。在上方貼上圖片網址新增，或使用「批次新增」。';
+    emptyNode.textContent = state.imageUrlEditUnlocked
+      ? '還沒有圖片卡。在上方貼上圖片網址新增，或使用「批次新增」。'
+      : '還沒有圖片卡。請點擊「啟用圖片編輯」以新增或編輯圖片卡。';
     emptyNode.hidden = false;
   } else if (matched.length === 0) {
     emptyNode.textContent = '找不到符合搜尋條件的圖片卡。';
@@ -1752,6 +1769,7 @@ function bindListEditing() {
 
     const btn = e.target.closest('.delete');
     if (!btn) return;
+    if (kind === 'image-answers' && !state.imageUrlEditUnlocked) return;
     const prop = TAB_TO_PROP[kind];
     const arr = state.pack[prop];
     const labelMap = {
@@ -2126,6 +2144,7 @@ function bindAddForms() {
   });
   iaForm.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!state.imageUrlEditUnlocked) return;
     const url = iaUrl.value.trim();
     const card = createImageAnswer(url, iaWidth.value || 500, iaHeight.value || 500);
     const errs = validateImageAnswer(card);
@@ -5938,7 +5957,10 @@ async function init() {
   $('bulk-questions').addEventListener('click', () => openBulk('questions'));
   $('bulk-answers').addEventListener('click', () => openBulk('answers'));
   $('bulk-image-questions').addEventListener('click', () => openBulk('image-questions'));
-  $('bulk-image-answers').addEventListener('click', () => openBulk('image-answers'));
+  $('bulk-image-answers').addEventListener('click', () => {
+    if (!state.imageUrlEditUnlocked) return;
+    openBulk('image-answers');
+  });
   $('toggle-edit-image-urls').addEventListener('click', () => {
     if (state.imageUrlEditUnlocked) {
       state.imageUrlEditUnlocked = false;
