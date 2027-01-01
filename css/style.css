@@ -1913,12 +1913,33 @@ input[type="color"] {
     gap: 4px;
     min-width: 0;
   }
+  .game-hud-group:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .game-hud-group:last-child {
+    flex: 0 0 auto;
+  }
+  #game-back,
+  #game-mode-anchor,
+  #game-mode-btn {
+    flex: 0 0 auto;
+  }
+  #game-pack-anchor {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  #game-pack-btn {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
   .game-hud-btn {
-    padding: 4px 8px;
-    font-size: 0.76rem;
+    padding: 4px 7px;
+    font-size: 0.74rem;
     min-height: 30px;
     border-radius: 9px;
-    gap: 4px;
+    gap: 3px;
   }
   .game-hud-btn.compact {
     padding: 3px 8px;
@@ -1927,8 +1948,8 @@ input[type="color"] {
     border-radius: 8px;
   }
   #game-title {
-    display: inline-block;
-    max-width: 24vw;
+    display: block;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
