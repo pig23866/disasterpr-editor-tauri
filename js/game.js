@@ -4,7 +4,34 @@
  * 核心回合與歷史邏輯不依賴 DOM，可在 Node.js 測試；
  * `renderRecordToDataUrl` 使用瀏覽器 Canvas 2D API 繪製高解析度分享圖片（無需外部套件，亦不受外部字型 CORS 影響）。
  */
-import { answerKey, imageAnswerKey, imageQuestionKey, questionBlankCount, questionKey, parseColoredText } from './cardpack.js';
+import { answerKey, imageAnswerKey, imageQuestionKey, parseSmartQuestionText, questionBlankCount, questionKey, parseColoredText } from './cardpack.js';
+
+export const PLAY_MODE_LABELS = {
+  text: {
+    normal: '經典',
+    reverse: '經典反轉',
+    prompt: '命題經典',
+    fill: '即興填空',
+  },
+  image: {
+    normal: '簡報',
+    reverse: '簡報反轉',
+    prompt: '命題簡報',
+    fill: '看圖配文',
+  },
+  gif: {
+    normal: '動圖',
+    reverse: '動圖反轉',
+    prompt: '命題動圖',
+    fill: '動圖配文',
+  },
+};
+
+export function getPlayModeLabel(packMode = 'text', variant = 'normal') {
+  const modeKey = packMode === 'gif' ? 'gif' : (packMode === 'image' ? 'image' : 'text');
+  const varKey = ['normal', 'reverse', 'prompt', 'fill'].includes(variant) ? variant : 'normal';
+  return PLAY_MODE_LABELS[modeKey][varKey];
+}
 
 export const HAND_SIZE = 11;
 export const PLAY_HISTORY_PREFIX = 'disasterpr-editor:play-history:';
@@ -112,6 +139,9 @@ export function createRoundState(pack, { prevQuestion = null, rng = Math.random 
   const hand = drawRandomHand(answers, HAND_SIZE, { minRequired: blanksCount, rng });
   return {
     mode: 'text',
+    packMode: 'text',
+    variant: 'normal',
+    reverse: false,
     question,
     blanksCount,
     hand,
@@ -194,6 +224,8 @@ export function createImageRoundState(pack, { prevQuestion = null, rng = Math.ra
   return {
     mode: 'image',
     packMode: pack?.mode === 'gif' ? 'gif' : 'image',
+    variant: 'normal',
+    reverse: false,
     question,
     blanksCount: 1,
     hand,
@@ -307,9 +339,27 @@ export function redrawRoundHand(round, pack, rng = Math.random) {
 }
 
 export function canSubmitRound(round) {
+  if (!round || round.isSubmitted) return false;
+  const variant = round.variant ?? (round.reverse ? 'reverse' : 'normal');
+  if (variant === 'prompt') {
+    if (round.mode === 'image') {
+      return String(round.question ?? '').trim().length > 0 && round.selectedAnswers?.[0] !== null;
+    }
+    return Boolean(
+      round.question !== null &&
+      round.blanksCount >= 1 &&
+      round.selectedAnswers.length === round.blanksCount &&
+      round.selectedAnswers.every((a) => a !== null),
+    );
+  }
+  if (variant === 'fill') {
+    return Boolean(
+      round.question !== null &&
+      round.selectedAnswers.length === round.blanksCount &&
+      round.selectedAnswers.every((a) => typeof a === 'string' && a.trim().length > 0),
+    );
+  }
   return Boolean(
-    round &&
-    !round.isSubmitted &&
     round.question &&
     round.selectedAnswers.length === round.blanksCount &&
     round.selectedAnswers.every((a) => a !== null),
@@ -510,6 +560,8 @@ export function createReverseRoundState(pack, { promptCount = 1, prevPrompt = nu
 
   return {
     mode: 'text',
+    packMode: 'text',
+    variant: 'reverse',
     reverse: true,
     promptCount: actualCount,
     question: promptAnswers,
@@ -550,6 +602,7 @@ export function createReverseImageRoundState(pack, { prevPromptUrl = null, rng =
 
   return {
     mode: 'image',
+    variant: 'reverse',
     reverse: true,
     packMode: pack?.mode === 'gif' ? 'gif' : 'image',
     promptCount: 1,
@@ -626,22 +679,184 @@ export function redrawReverseRoundHand(round, pack, rng = Math.random) {
 }
 
 /**
+ * 建立「命題經典」回合狀態：玩家自寫填空題，系統發 11 張答案手牌。
+ */
+export function createPromptRoundState(pack, { rng = Math.random } = {}) {
+  const answers = pack?.answers ?? [];
+  if (!answers.length) return null;
+  const hand = drawRandomHand(answers, HAND_SIZE, { minRequired: 2, rng });
+  return {
+    mode: 'text',
+    packMode: 'text',
+    variant: 'prompt',
+    reverse: false,
+    promptInput: '',
+    question: null,
+    blanksCount: 0,
+    hand,
+    selectedAnswers: [],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 建立「命題簡報／命題動圖」回合狀態：玩家自寫情境文字，系統發 11 張圖片／動圖手牌。
+ */
+export function createPromptImageRoundState(pack, { rng = Math.random } = {}) {
+  const imageAnswers = pack?.imageAnswers ?? [];
+  if (!imageAnswers.length) return null;
+  const hand = drawRandomImageHand(imageAnswers, HAND_SIZE, { minRequired: 1, rng });
+  return {
+    mode: 'image',
+    packMode: pack?.mode === 'gif' ? 'gif' : 'image',
+    variant: 'prompt',
+    reverse: false,
+    promptInput: '',
+    question: '',
+    blanksCount: 1,
+    hand,
+    selectedAnswers: [null],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 更新「命題系列」自寫題目／情境文字，並安全調整空格與退回多餘的已選卡片。
+ * @returns {{ok: boolean, error: string|null}}
+ */
+export function updatePromptRoundInput(round, rawText) {
+  if (!round || round.isSubmitted) return { ok: false, error: null };
+  round.promptInput = String(rawText ?? '');
+  if (round.mode === 'image') {
+    const trimmed = round.promptInput.trim();
+    round.question = trimmed;
+    return { ok: trimmed.length > 0, error: null };
+  }
+  const trimmed = round.promptInput.trim();
+  if (!trimmed) {
+    const returned = (round.selectedAnswers ?? []).filter((a) => a !== null);
+    round.hand.push(...returned);
+    round.question = null;
+    round.blanksCount = 0;
+    round.selectedAnswers = [];
+    return { ok: false, error: null };
+  }
+  let q;
+  try {
+    q = parseSmartQuestionText(round.promptInput);
+  } catch (err) {
+    return { ok: false, error: err?.message ?? '題目格式不正確' };
+  }
+  const nextBlanks = questionBlankCount(q);
+  const prev = Array.isArray(round.selectedAnswers) ? round.selectedAnswers : [];
+  const kept = prev.slice(0, nextBlanks);
+  const overflow = prev.slice(nextBlanks).filter((a) => a !== null);
+  if (overflow.length) round.hand.push(...overflow);
+  while (kept.length < nextBlanks) kept.push(null);
+  round.question = q;
+  round.blanksCount = nextBlanks;
+  round.selectedAnswers = kept;
+  return { ok: true, error: null };
+}
+
+/**
+ * 建立「即興填空」回合狀態：系統抽填空題，玩家自由填詞。
+ */
+export function createFillRoundState(pack, { prevQuestion = null, rng = Math.random } = {}) {
+  const questions = pack?.questions ?? [];
+  if (!questions.length) return null;
+  const question = drawRandomQuestion(questions, prevQuestion, rng);
+  const blanksCount = questionBlankCount(question);
+  return {
+    mode: 'text',
+    packMode: 'text',
+    variant: 'fill',
+    reverse: false,
+    question,
+    blanksCount,
+    hand: [],
+    selectedAnswers: Array(blanksCount).fill(''),
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 建立「看圖配文／動圖配文」回合狀態：系統抽圖片／動圖，玩家自由寫配文。
+ */
+export function createFillImageRoundState(pack, { prevPromptUrl = null, rng = Math.random } = {}) {
+  const imageAnswers = pack?.imageAnswers ?? [];
+  if (!imageAnswers.length) return null;
+  const prevUrl = prevPromptUrl ? String(prevPromptUrl).trim() : '';
+  const candidates = prevUrl && imageAnswers.length > 1
+    ? imageAnswers.filter((c) => String(c?.url ?? '').trim() !== prevUrl)
+    : imageAnswers;
+  const pool = candidates.length > 0 ? candidates : imageAnswers;
+  const pickedImg = structuredClone(pool[Math.floor(rng() * pool.length)]);
+  return {
+    mode: 'image',
+    packMode: pack?.mode === 'gif' ? 'gif' : 'image',
+    variant: 'fill',
+    reverse: false,
+    question: pickedImg,
+    blanksCount: 1,
+    hand: [],
+    selectedAnswers: [''],
+    isSubmitted: false,
+    lastRecordId: null,
+  };
+}
+
+/**
+ * 填詞系列：更換題目／圖片／動圖，並清空已輸入的自由文字。
+ */
+export function refreshFillRoundPrompt(round, pack, rng = Math.random) {
+  if (!round || round.variant !== 'fill' || round.isSubmitted) return false;
+  if (round.mode === 'image') {
+    const imageAnswers = pack?.imageAnswers ?? [];
+    if (!imageAnswers.length) return false;
+    const prevUrl = String(round.question?.url ?? '').trim();
+    const candidates = prevUrl && imageAnswers.length > 1
+      ? imageAnswers.filter((c) => String(c?.url ?? '').trim() !== prevUrl)
+      : imageAnswers;
+    const pool = candidates.length > 0 ? candidates : imageAnswers;
+    round.question = structuredClone(pool[Math.floor(rng() * pool.length)]);
+    round.blanksCount = 1;
+    round.selectedAnswers = [''];
+    return true;
+  }
+  const questions = pack?.questions ?? [];
+  if (!questions.length) return false;
+  const nextQ = drawRandomQuestion(questions, round.question, rng);
+  const blanksCount = questionBlankCount(nextQ);
+  round.question = nextQ;
+  round.blanksCount = blanksCount;
+  round.selectedAnswers = Array(blanksCount).fill('');
+  return true;
+}
+
+/**
  * 依回合狀態正規化產生歷史紀錄物件（供 submitRound 與存圖備援共用）。
- * 反轉模式會自動正規化為 { question: 題目/情境, answers: 答案/圖片, reverse: true }，
- * 並保留 packMode（'text' | 'image' | 'gif'）以便正確顯示標籤。
+ * 反轉與填詞圖片模式會自動正規化為 { question: 題目/情境, answers: 答案/圖片 }，
+ * 並保留 packMode（'text' | 'image' | 'gif'）與 variant（'normal' | 'reverse' | 'prompt' | 'fill'）。
  */
 export function buildRoundRecord(round, { id = null, now = Date.now() } = {}) {
-  if (!round || round.question === null || round.question === undefined) return null;
+  if (!round) return null;
+  const variant = round.variant ?? (round.reverse ? 'reverse' : 'normal');
+  if (variant !== 'prompt' && (round.question === null || round.question === undefined)) return null;
   const recordId = id ?? round.lastRecordId ?? `${now}-${Math.random().toString(36).slice(2, 7)}`;
   const isMedia = round.mode === 'image';
   const packMode = isMedia ? (round.packMode === 'gif' ? 'gif' : 'image') : 'text';
 
-  if (round.reverse) {
+  if (variant === 'reverse') {
     if (isMedia) {
       return {
         id: recordId,
         mode: 'image',
         packMode,
+        variant: 'reverse',
         reverse: true,
         question: String(round.selectedAnswers?.[0] ?? ''),
         answers: [structuredClone(round.question)],
@@ -657,9 +872,34 @@ export function buildRoundRecord(round, { id = null, now = Date.now() } = {}) {
       id: recordId,
       mode: 'text',
       packMode: 'text',
+      variant: 'reverse',
       reverse: true,
       question: pickedQ,
       answers: promptAns,
+      timestamp: now,
+    };
+  }
+  if (variant === 'fill') {
+    if (isMedia) {
+      return {
+        id: recordId,
+        mode: 'image',
+        packMode,
+        variant: 'fill',
+        reverse: false,
+        question: String(round.selectedAnswers?.[0] ?? '').trim(),
+        answers: [structuredClone(round.question)],
+        timestamp: now,
+      };
+    }
+    return {
+      id: recordId,
+      mode: 'text',
+      packMode: 'text',
+      variant: 'fill',
+      reverse: false,
+      question: structuredClone(round.question),
+      answers: (round.selectedAnswers ?? []).map((a) => String(a ?? '').trim()),
       timestamp: now,
     };
   }
@@ -667,8 +907,9 @@ export function buildRoundRecord(round, { id = null, now = Date.now() } = {}) {
     id: recordId,
     mode: isMedia ? 'image' : 'text',
     packMode,
+    variant: variant === 'prompt' ? 'prompt' : 'normal',
     reverse: false,
-    question: structuredClone(round.question),
+    question: isMedia ? String(round.question ?? '').trim() : structuredClone(round.question),
     answers: (round.selectedAnswers ?? []).filter((a) => a !== null).map((a) => structuredClone(a)),
     timestamp: now,
   };
@@ -725,18 +966,29 @@ export function loadPlaySession(sessionStore, entryId) {
     const raw = sessionStore.getItem(`${PLAY_SESSION_PREFIX}${entryId}`);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    if (!data || !data.question || !Array.isArray(data.hand) || !Array.isArray(data.selectedAnswers)) {
+    if (!data || !Array.isArray(data.hand) || !Array.isArray(data.selectedAnswers)) {
       return null;
     }
     const mode = data.mode === 'image' ? 'image' : 'text';
     const reverse = Boolean(data.reverse);
+    const variant = ['normal', 'reverse', 'prompt', 'fill'].includes(data.variant)
+      ? data.variant
+      : (reverse ? 'reverse' : 'normal');
+    if (variant !== 'prompt' && (data.question === null || data.question === undefined)) {
+      return null;
+    }
+    const blanksCount = variant === 'prompt'
+      ? (mode === 'image' ? 1 : (data.question ? questionBlankCount(data.question) : 0))
+      : ((mode === 'image' || variant === 'reverse') ? 1 : questionBlankCount(data.question));
     return {
       mode,
       packMode: data.packMode === 'gif' ? 'gif' : (mode === 'image' ? 'image' : 'text'),
-      reverse,
+      variant,
+      reverse: variant === 'reverse',
       promptCount: data.promptCount === 2 ? 2 : 1,
-      question: data.question,
-      blanksCount: (mode === 'image' || reverse) ? 1 : questionBlankCount(data.question),
+      promptInput: typeof data.promptInput === 'string' ? data.promptInput : '',
+      question: data.question ?? (mode === 'image' ? '' : null),
+      blanksCount,
       hand: data.hand,
       selectedAnswers: data.selectedAnswers,
       isSubmitted: Boolean(data.isSubmitted),
@@ -894,7 +1146,8 @@ export function renderRecordToDataUrl(record, { packLabel = '填空派對' } = {
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`填空派對｜${record?.reverse ? '經典反轉' : '經典'}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  const textModeTitle = getPlayModeLabel('text', record?.variant ?? (record?.reverse ? 'reverse' : 'normal'));
+  ctx.fillText(`填空派對｜${textModeTitle}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 繪製內文與答案
@@ -1071,9 +1324,11 @@ export async function renderImageRecordToDataUrl(record, { packLabel = '填空�
   ctx.font = `800 18px ${fontFamily}`;
   ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'middle';
-  const baseModeName = record?.packMode === 'gif' ? '動圖' : '簡報';
-  const modeTitle = record?.reverse ? `${baseModeName}反轉` : baseModeName;
-  ctx.fillText(`填空派對｜${modeTitle}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
+  const mediaModeTitle = getPlayModeLabel(
+    record?.packMode === 'gif' ? 'gif' : 'image',
+    record?.variant ?? (record?.reverse ? 'reverse' : 'normal'),
+  );
+  ctx.fillText(`填空派對｜${mediaModeTitle}｜${(packLabel || '未命名卡包').trim()}`, padX, cardY + 27);
   ctx.restore();
 
   // 情境文字

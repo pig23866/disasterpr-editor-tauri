@@ -317,13 +317,39 @@
                 <span class="game-popover-title">選擇玩法模式</span>
                 <button type="button" id="game-mode-close" class="game-popover-close" aria-label="關閉">✕</button>
               </div>
-              <div class="game-mode-grid" id="game-mode-grid">
-                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="false">經典</button>
-                <button type="button" class="game-mode-option" data-play-mode="text" data-play-reverse="true">經典反轉</button>
-                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="false">簡報</button>
-                <button type="button" class="game-mode-option" data-play-mode="image" data-play-reverse="true">簡報反轉</button>
-                <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="false">動圖</button>
-                <button type="button" class="game-mode-option" data-play-mode="gif" data-play-reverse="true">動圖反轉</button>
+              <div class="game-mode-groups" id="game-mode-grid">
+                <div class="game-mode-group">
+                  <div class="game-mode-group-label">標準系列</div>
+                  <div class="game-mode-grid">
+                    <button type="button" class="game-mode-option" data-play-mode="text" data-play-variant="normal">經典</button>
+                    <button type="button" class="game-mode-option" data-play-mode="image" data-play-variant="normal">簡報</button>
+                    <button type="button" class="game-mode-option" data-play-mode="gif" data-play-variant="normal">動圖</button>
+                  </div>
+                </div>
+                <div class="game-mode-group">
+                  <div class="game-mode-group-label">反轉系列</div>
+                  <div class="game-mode-grid">
+                    <button type="button" class="game-mode-option" data-play-mode="text" data-play-variant="reverse">經典反轉</button>
+                    <button type="button" class="game-mode-option" data-play-mode="image" data-play-variant="reverse">簡報反轉</button>
+                    <button type="button" class="game-mode-option" data-play-mode="gif" data-play-variant="reverse">動圖反轉</button>
+                  </div>
+                </div>
+                <div class="game-mode-group">
+                  <div class="game-mode-group-label">命題系列</div>
+                  <div class="game-mode-grid">
+                    <button type="button" class="game-mode-option" data-play-mode="text" data-play-variant="prompt">命題經典</button>
+                    <button type="button" class="game-mode-option" data-play-mode="image" data-play-variant="prompt">命題簡報</button>
+                    <button type="button" class="game-mode-option" data-play-mode="gif" data-play-variant="prompt">命題動圖</button>
+                  </div>
+                </div>
+                <div class="game-mode-group">
+                  <div class="game-mode-group-label">填詞系列</div>
+                  <div class="game-mode-grid">
+                    <button type="button" class="game-mode-option" data-play-mode="text" data-play-variant="fill">即興填空</button>
+                    <button type="button" class="game-mode-option" data-play-mode="image" data-play-variant="fill">看圖配文</button>
+                    <button type="button" class="game-mode-option" data-play-mode="gif" data-play-variant="fill">動圖配文</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -369,14 +395,24 @@
           <button type="button" id="game-submit" class="game-hud-btn compact primary" disabled>✓ 提交</button>
           <button type="button" id="game-next" class="game-hud-btn compact primary" hidden>下一題 →</button>
         </div>
+        <div class="game-prompt-bar" id="game-prompt-bar" hidden>
+          <div class="game-prompt-input-row">
+            <input type="text" id="game-prompt-input" class="game-prompt-input" placeholder="輸入自訂填空題（用 ___ 表示空格）…" autocomplete="off">
+            <button type="button" id="game-prompt-insert-blank" class="game-hud-btn compact" title="在游標位置插入空格">＋空格</button>
+          </div>
+          <p class="game-prompt-hint" id="game-prompt-hint" hidden></p>
+        </div>
         <div class="game-sentence" id="game-sentence" aria-live="polite"></div>
       </div>
 
-      <!-- 底部雙排重疊手牌（上 5 張＋下 6 張，共 11 張） -->
+      <!-- 底部雙排重疊手牌（上 5 張＋下 6 張，共 11 張） / 填詞系列自由輸入區 -->
       <div class="game-hand-stage">
         <div class="game-hand" id="game-hand" aria-label="你的手牌">
           <div class="game-hand-row game-hand-row-top" id="game-hand-top"></div>
           <div class="game-hand-row game-hand-row-bottom" id="game-hand-bottom"></div>
+        </div>
+        <div class="game-fill-stage" id="game-fill-stage" hidden>
+          <div class="game-fill-fields" id="game-fill-fields"></div>
         </div>
       </div>
     </div>

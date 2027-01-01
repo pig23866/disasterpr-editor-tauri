@@ -98,11 +98,18 @@ import {
 import { looksLikeWorkshopPack, workshopInfo, workshopToPack } from './workshop.js';
 import {
   measureStorageUsage,
+  getPlayModeLabel,
   createRoundState,
   createImageRoundState,
   getReverseTextAvailability,
   createReverseRoundState,
   createReverseImageRoundState,
+  createPromptRoundState,
+  createPromptImageRoundState,
+  updatePromptRoundInput,
+  createFillRoundState,
+  createFillImageRoundState,
+  refreshFillRoundPrompt,
   refreshReverseRoundPrompt,
   redrawReverseRoundHand,
   selectHandAnswer,
@@ -167,7 +174,7 @@ const state = {
   packListFilter: 'all',
   workshopFilter: 'all',
   gameMode: 'text',
-  gameReverse: false,
+  gameVariant: 'normal',
   gameReverseCount: 1,
   gameHoverHandIndex: null,
   gameSelectedPackIds: [],
@@ -176,6 +183,8 @@ const state = {
   gameHandDealSeq: 0,
   gameLastRenderedDealSeq: -1,
   gameJustPlacedSlot: -1,
+  gameFillRenderKey: '',
+  gamePromptError: null,
   /**
    * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
    * （filePath、mtimeMs 只有桌面版從電腦讀取或儲存時才有；mtimeMs 用來偵測檔案是否在讀取後被遊戲改過）
@@ -4047,9 +4056,15 @@ function packHasAnyCard(pack, mode) {
   return (pack?.questions?.length ?? 0) > 0 || (pack?.answers?.length ?? 0) > 0;
 }
 
-function isCombinedPlayable(packs, mode, reverse = false) {
+function isCombinedPlayable(packs, mode, variant = 'normal') {
   const combined = combinePlayablePacks(packs, mode);
-  if (reverse && mode === 'text') {
+  if (variant === 'prompt') {
+    return isMediaGameMode(mode) ? combined.imageAnswers.length > 0 : combined.answers.length > 0;
+  }
+  if (variant === 'fill') {
+    return isMediaGameMode(mode) ? combined.imageAnswers.length > 0 : combined.questions.length > 0;
+  }
+  if (variant === 'reverse' && mode === 'text') {
     const avail = getReverseTextAvailability(combined);
     return avail.canOne || avail.canTwo;
   }
@@ -4062,9 +4077,16 @@ function playableEntriesForMode(mode) {
   );
 }
 
-function gameModeDisplayName(mode, reverse = false) {
-  const base = mode === 'gif' ? '動圖' : (mode === 'image' ? '簡報' : '經典');
-  return reverse ? `${base}反轉` : base;
+function gameModeDisplayName(mode, variant = 'normal') {
+  return getPlayModeLabel(mode, variant);
+}
+
+function preferredVariantForPack(pack, mode) {
+  if (isCombinedPlayable([pack], mode, 'normal')) return 'normal';
+  for (const v of ['prompt', 'fill', 'reverse']) {
+    if (isCombinedPlayable([pack], mode, v)) return v;
+  }
+  return null;
 }
 
 function syncGameSelection() {
@@ -4072,27 +4094,30 @@ function syncGameSelection() {
   const validIds = validForMode(state.gameMode);
   state.gameSelectedPackIds = (state.gameSelectedPackIds ?? []).filter((id) => validIds.has(id));
   const selectedPacks = getSelectedGameEntries().map((e) => e.pack);
-  if (state.gameSelectedPackIds.length > 0 && isCombinedPlayable(selectedPacks, state.gameMode, state.gameReverse)) {
+  if (state.gameSelectedPackIds.length > 0 && isCombinedPlayable(selectedPacks, state.gameMode, state.gameVariant)) {
     return true;
   }
 
-  // 若目前模式下無法組成可玩組合，優先嘗試目前編輯中的卡包（正向）
-  if (isPackPlayable(state.pack)) {
-    state.gameMode = resolvePreferredGameMode(state.pack);
-    state.gameReverse = false;
+  // 若目前模式下無法組成可玩組合，優先嘗試目前編輯中的卡包（正向優先，否則命題／填詞／反轉）
+  const activeMode = resolvePreferredGameMode(state.pack);
+  const activeVar = preferredVariantForPack(state.pack, activeMode);
+  if (activeVar) {
+    state.gameMode = activeMode;
+    state.gameVariant = activeVar;
     state.gameSelectedPackIds = [state.entry.id];
     return true;
   }
   for (const candidateMode of [state.gameMode, 'text', 'image', 'gif']) {
     const modeEntries = entriesForGameMode(candidateMode).filter((e) => packHasAnyCard(e.pack, candidateMode));
-    if (isCombinedPlayable(modeEntries.map((e) => e.pack), candidateMode, false)) {
-      const singlePlayable = modeEntries.find((e) =>
-        isMediaGameMode(candidateMode) ? isImagePackPlayable(e.pack) : isTextPackPlayable(e.pack),
-      );
-      state.gameMode = candidateMode;
-      state.gameReverse = false;
-      state.gameSelectedPackIds = singlePlayable ? [singlePlayable.id] : modeEntries.map((e) => e.id);
-      return true;
+    const packs = modeEntries.map((e) => e.pack);
+    for (const candidateVar of ['normal', 'prompt', 'fill', 'reverse']) {
+      if (isCombinedPlayable(packs, candidateMode, candidateVar)) {
+        const singlePlayable = modeEntries.find((e) => isCombinedPlayable([e.pack], candidateMode, candidateVar));
+        state.gameMode = candidateMode;
+        state.gameVariant = candidateVar;
+        state.gameSelectedPackIds = singlePlayable ? [singlePlayable.id] : modeEntries.map((e) => e.id);
+        return true;
+      }
     }
   }
   return false;
@@ -4114,8 +4139,12 @@ function getGameStorageKey() {
 function getGameSessionKey() {
   const base = getGameStorageKey();
   if (!base) return '';
-  if (!state.gameReverse) return base;
-  return state.gameMode === 'text' ? `${base}:rev${state.gameReverseCount}` : `${base}:rev`;
+  if (state.gameVariant === 'reverse') {
+    return state.gameMode === 'text' ? `${base}:rev${state.gameReverseCount}` : `${base}:rev`;
+  }
+  if (state.gameVariant === 'prompt') return `${base}:prompt`;
+  if (state.gameVariant === 'fill') return `${base}:fill`;
+  return base;
 }
 
 function getGamePackLabel() {
@@ -4139,16 +4168,17 @@ function triggerWhiteboardAnim(kind) {
 
 function ensureGameRound({ forceNew = false } = {}) {
   state.gameHoverHandIndex = null;
+  state.gamePromptError = null;
   if (!syncGameSelection()) {
     state.gameRound = null;
     return null;
   }
   const combinedPack = getCombinedGamePack();
   const mode = state.gameMode;
-  const reverse = state.gameReverse;
+  const variant = state.gameVariant;
   const roundKind = isMediaGameMode(mode) ? 'image' : 'text';
 
-  if (reverse && mode === 'text') {
+  if (variant === 'reverse' && mode === 'text') {
     const avail = getReverseTextAvailability(combinedPack);
     if (state.gameReverseCount === 2 && !avail.canTwo && avail.canOne) state.gameReverseCount = 1;
     else if (state.gameReverseCount === 1 && !avail.canOne && avail.canTwo) state.gameReverseCount = 2;
@@ -4157,23 +4187,41 @@ function ensureGameRound({ forceNew = false } = {}) {
   const sessionKey = getGameSessionKey();
   if (!forceNew) {
     const saved = loadPlaySession(getSessionStore(), sessionKey);
-    if (saved && (saved.mode ?? 'text') === roundKind && Boolean(saved.reverse) === reverse &&
-        (!reverse || roundKind === 'image' || saved.promptCount === state.gameReverseCount)) {
+    const savedVar = saved?.variant ?? (saved?.reverse ? 'reverse' : 'normal');
+    if (saved && (saved.mode ?? 'text') === roundKind && savedVar === variant &&
+        (variant !== 'reverse' || roundKind === 'image' || saved.promptCount === state.gameReverseCount)) {
       if (saved.mode === 'image' && mode === 'gif') saved.packMode = 'gif';
       state.gameRound = saved;
+      state.gameFillRenderKey = '';
       bumpHandDeal();
       return saved;
     }
   }
 
-  if (reverse) {
+  if (variant === 'prompt') {
+    state.gameRound = roundKind === 'image'
+      ? createPromptImageRoundState(combinedPack)
+      : createPromptRoundState(combinedPack);
+  } else if (variant === 'fill') {
     if (roundKind === 'image') {
-      const prevPromptUrl = state.gameRound?.reverse && state.gameRound?.mode === 'image'
+      const prevPromptUrl = state.gameRound?.variant === 'fill' && state.gameRound?.mode === 'image'
+        ? state.gameRound.question?.url
+        : null;
+      state.gameRound = createFillImageRoundState(combinedPack, { prevPromptUrl });
+    } else {
+      const prevQuestion = state.gameRound?.variant === 'fill' && state.gameRound?.mode === 'text'
+        ? state.gameRound.question
+        : null;
+      state.gameRound = createFillRoundState(combinedPack, { prevQuestion });
+    }
+  } else if (variant === 'reverse') {
+    if (roundKind === 'image') {
+      const prevPromptUrl = state.gameRound?.variant === 'reverse' && state.gameRound?.mode === 'image'
         ? state.gameRound.question?.url
         : null;
       state.gameRound = createReverseImageRoundState(combinedPack, { prevPromptUrl });
     } else {
-      const prevPrompt = state.gameRound?.reverse && state.gameRound?.mode === 'text'
+      const prevPrompt = state.gameRound?.variant === 'reverse' && state.gameRound?.mode === 'text'
         ? state.gameRound.question
         : null;
       state.gameRound = createReverseRoundState(combinedPack, {
@@ -4182,26 +4230,31 @@ function ensureGameRound({ forceNew = false } = {}) {
       });
     }
   } else {
-    const prevQuestion = !state.gameRound?.reverse && state.gameRound?.mode === roundKind
+    const prevQuestion = (state.gameRound?.variant ?? 'normal') === 'normal' && state.gameRound?.mode === roundKind
       ? state.gameRound.question
       : null;
     state.gameRound = roundKind === 'image'
       ? createImageRoundState(combinedPack, { prevQuestion })
       : createRoundState(combinedPack, { prevQuestion });
   }
+  state.gameFillRenderKey = '';
   savePlaySession(getSessionStore(), sessionKey, state.gameRound);
   bumpHandDeal();
   return state.gameRound;
 }
 
 function openGameView() {
-  if (isPackPlayable(state.pack)) {
-    state.gameMode = resolvePreferredGameMode(state.pack);
-    if (!state.gameSelectedPackIds.includes(state.entry.id)) {
+  const activeMode = resolvePreferredGameMode(state.pack);
+  const activeVar = preferredVariantForPack(state.pack, activeMode);
+  if (activeVar) {
+    state.gameMode = activeMode;
+    if (!isCombinedPlayable(getSelectedGameEntries().map((e) => e.pack), state.gameMode, state.gameVariant)
+      || !state.gameSelectedPackIds.includes(state.entry.id)) {
+      state.gameVariant = activeVar;
       state.gameSelectedPackIds = [state.entry.id];
     }
   } else if (!syncGameSelection()) {
-    toast('目前沒有可試玩的卡包（經典模式需至少 1 題＋1 答；簡報／動圖模式需至少 1 張情境卡＋1 張圖片卡），請先新增卡牌！');
+    toast('目前沒有可試玩的卡包，請先新增至少 1 張題目／答案／情境／圖片卡！');
     return;
   }
   state.view = 'game';
@@ -4260,11 +4313,11 @@ function toggleGameModePopover() {
 function renderGameModePopover() {
   for (const btn of $('game-mode-grid').querySelectorAll('.game-mode-option')) {
     const mode = btn.dataset.playMode;
-    const rev = btn.dataset.playReverse === 'true';
+    const variant = btn.dataset.playVariant || 'normal';
     const entries = entriesForGameMode(mode).map((e) => e.pack);
-    const canPlay = isCombinedPlayable(entries, mode, rev);
+    const canPlay = isCombinedPlayable(entries, mode, variant);
     btn.disabled = !canPlay;
-    btn.setAttribute('aria-pressed', String(state.gameMode === mode && state.gameReverse === rev));
+    btn.setAttribute('aria-pressed', String(state.gameMode === mode && state.gameVariant === variant));
     btn.title = canPlay ? '' : '沒有足夠的同模式卡包可遊玩此模式';
   }
 }
@@ -4330,6 +4383,7 @@ function renderGamePackPopover() {
 
 function updateGamePopoverSummary() {
   const mode = state.gameMode;
+  const variant = state.gameVariant;
   const media = isMediaGameMode(mode);
   const validIds = new Set(entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id));
   const selectedIds = state.gamePopoverDraftIds.filter((id) => validIds.has(id));
@@ -4337,19 +4391,22 @@ function updateGamePopoverSummary() {
     .filter((e) => selectedIds.includes(e.id))
     .map((e) => e.pack);
   const combined = combinePlayablePacks(selectedPacks, mode);
-  const ready = isCombinedPlayable(selectedPacks, mode, state.gameReverse);
+  const ready = isCombinedPlayable(selectedPacks, mode, variant);
   const countText = media
     ? `${combined.imageQuestions.length} 情・${combined.imageAnswers.length} 圖`
     : `${combined.questions.length} 題・${combined.answers.length} 答`;
+  let needText = '需同時有題目與答案';
+  if (variant === 'prompt') needText = media ? '需至少 1 張圖片／動圖' : '需至少 1 張答案卡';
+  else if (variant === 'fill') needText = media ? '需至少 1 張圖片／動圖' : '需至少 1 張題目卡';
   $('game-pack-summary').textContent = selectedIds.length
-    ? (ready ? `已選 ${selectedIds.length} 包・${countText}` : `需同時有題目與答案（${countText}）`)
+    ? (ready ? `已選 ${selectedIds.length} 包・${countText}` : `${needText}（${countText}）`)
     : '請至少選擇 1 個卡包';
   $('game-pack-apply').disabled = !ready;
 }
 
 function renderGamePackButton() {
   const count = state.gameSelectedPackIds.length;
-  $('game-mode-label').textContent = gameModeDisplayName(state.gameMode, state.gameReverse);
+  $('game-mode-label').textContent = gameModeDisplayName(state.gameMode, state.gameVariant);
   $('game-title').textContent = count > 1
     ? `📦 選卡包 (${count})`
     : `📦 ${getGamePackLabel()}`;
@@ -4446,16 +4503,128 @@ function renderGameWhiteboard() {
   state.gameJustPlacedSlot = -1;
   const round = state.gameRound;
   const sentence = $('game-sentence');
-  if (!round || round.question === null || round.question === undefined) {
+  if (!round) {
     sentence.style.setProperty('--board-font-size', '1.6rem');
     sentence.replaceChildren(el('span', { textContent: '卡牌不足，請點擊「選卡包」或返回編輯器新增卡牌！' }));
     return;
   }
   const mode = state.gameMode;
   const media = isMediaGameMode(mode);
-  const { question, blanksCount, selectedAnswers, isSubmitted, hand, reverse } = round;
+  const variant = round.variant ?? (round.reverse ? 'reverse' : 'normal');
+  const { question, blanksCount, selectedAnswers, isSubmitted, hand } = round;
 
-  if (reverse) {
+  if (variant === 'prompt') {
+    if (media) {
+      const promptText = String(question ?? '').trim();
+      const fontSize = computeWhiteboardFontSize(promptText || '請輸入情境', { isImage: true });
+      sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
+      const prompt = el('div', {
+        class: `game-image-prompt${promptText ? '' : ' is-placeholder'}`,
+        textContent: promptText || '在上方輸入自訂情境，再點擊下方卡片',
+      });
+      prompt.style.setProperty('--board-font-size', `${fontSize}rem`);
+      const slot = createImageSlotElement(selectedAnswers[0], !isSubmitted && selectedAnswers[0] === null, isSubmitted, placedSlot === 0);
+      sentence.replaceChildren(el('div', { class: 'game-image-question-wrap' }, prompt, slot));
+      return;
+    }
+    if (!question) {
+      sentence.style.setProperty('--board-font-size', '1.45rem');
+      sentence.replaceChildren(el('span', {
+        class: 'game-prompt-placeholder',
+        textContent: '在上方輸入自訂填空題（例如：今天的___讓人想___。），再點擊下方手牌填空',
+      }));
+      return;
+    }
+    const firstEmpty = selectedAnswers.findIndex((a) => a === null);
+    const parts = [];
+    const plainPieces = [];
+    if (question.segmentA) {
+      parts.push(el('span', { textContent: question.segmentA }));
+      plainPieces.push(question.segmentA);
+    }
+    parts.push(createSlotElement(selectedAnswers[0], 0, !isSubmitted && firstEmpty === 0, isSubmitted, placedSlot === 0));
+    plainPieces.push(selectedAnswers[0] !== null ? parseColoredText(selectedAnswers[0]).text : '＿＿＿');
+    if (question.segmentB) {
+      parts.push(el('span', { textContent: question.segmentB }));
+      plainPieces.push(question.segmentB);
+    }
+    if (blanksCount === 2) {
+      parts.push(createSlotElement(selectedAnswers[1], 1, !isSubmitted && firstEmpty === 1, isSubmitted, placedSlot === 1));
+      plainPieces.push(selectedAnswers[1] !== null ? parseColoredText(selectedAnswers[1]).text : '＿＿＿');
+      if (question.segmentC) {
+        parts.push(el('span', { textContent: question.segmentC }));
+        plainPieces.push(question.segmentC);
+      }
+    }
+    const fontSize = computeWhiteboardFontSize(plainPieces.join(''), { isImage: false });
+    sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
+    sentence.replaceChildren(...parts);
+    return;
+  }
+
+  if (variant === 'fill') {
+    if (media) {
+      const imgUrl = String(question?.url ?? '');
+      const imgNode = el('img', { src: imgUrl, alt: '題目圖片卡' });
+      const frame = el('div', { class: 'game-reverse-img-frame' }, imgNode);
+      const caption = String(selectedAnswers[0] ?? '').trim();
+      let slot;
+      if (isSubmitted) {
+        const fs = computeWhiteboardFontSize(caption, { isImage: true });
+        sentence.style.setProperty('--board-font-size', `${fs}rem`);
+        slot = el('div', { class: 'game-reverse-scenario-slot filled', textContent: caption });
+      } else if (caption) {
+        const fs = computeWhiteboardFontSize(caption, { isImage: true });
+        sentence.style.setProperty('--board-font-size', `${fs}rem`);
+        slot = el('div', { class: 'game-reverse-scenario-slot preview', textContent: caption });
+      } else {
+        sentence.style.setProperty('--board-font-size', '1.45rem');
+        slot = el('div', { class: 'game-reverse-scenario-slot', textContent: mode === 'gif' ? '在下方輸入動圖配文' : '在下方輸入圖片配文' });
+      }
+      sentence.replaceChildren(el('div', { class: 'game-reverse-img-stage' }, slot, frame));
+      return;
+    }
+
+    const parts = [];
+    const plainPieces = [];
+    const makeFillSlot = (idx) => {
+      const val = String(selectedAnswers[idx] ?? '').trim();
+      if (val) {
+        plainPieces.push(val);
+        return el('span', { class: 'game-slot filled', textContent: val });
+      }
+      plainPieces.push('＿＿＿');
+      return el('span', { class: 'game-slot empty-active', textContent: `填空 ${idx + 1}` });
+    };
+    if (question.segmentA) {
+      parts.push(el('span', { textContent: question.segmentA }));
+      plainPieces.push(question.segmentA);
+    }
+    parts.push(makeFillSlot(0));
+    if (question.segmentB) {
+      parts.push(el('span', { textContent: question.segmentB }));
+      plainPieces.push(question.segmentB);
+    }
+    if (blanksCount === 2) {
+      parts.push(makeFillSlot(1));
+      if (question.segmentC) {
+        parts.push(el('span', { textContent: question.segmentC }));
+        plainPieces.push(question.segmentC);
+      }
+    }
+    const fontSize = computeWhiteboardFontSize(plainPieces.join(''), { isImage: false });
+    sentence.style.setProperty('--board-font-size', `${fontSize}rem`);
+    sentence.replaceChildren(...parts);
+    return;
+  }
+
+  if (question === null || question === undefined) {
+    sentence.style.setProperty('--board-font-size', '1.6rem');
+    sentence.replaceChildren(el('span', { textContent: '卡牌不足，請點擊「選卡包」或返回編輯器新增卡牌！' }));
+    return;
+  }
+
+  if (variant === 'reverse') {
     const picked = selectedAnswers[0];
     const hoverItem = (picked === null && !isSubmitted && state.gameHoverHandIndex !== null)
       ? hand[state.gameHoverHandIndex]
@@ -4581,24 +4750,77 @@ function renderGameWhiteboard() {
   sentence.replaceChildren(...parts);
 }
 
+function renderGameFillInputs(round) {
+  const container = $('game-fill-fields');
+  if (!container || !round) return;
+  const media = isMediaGameMode(state.gameMode);
+  const key = `${getGameSessionKey()}:${round.blanksCount}:${media ? (round.question?.url ?? '') : questionToText(round.question)}`;
+  if (state.gameFillRenderKey === key && container.children.length === round.blanksCount) return;
+  state.gameFillRenderKey = key;
+
+  const nodes = Array.from({ length: round.blanksCount }, (_, idx) => {
+    const labelText = media
+      ? (state.gameMode === 'gif' ? '輸入動圖配文' : '輸入圖片配文')
+      : (round.blanksCount === 2 ? `第 ${idx + 1} 格填詞` : '輸入你的答案');
+    const input = el('input', {
+      type: 'text',
+      class: 'game-fill-input',
+      value: String(round.selectedAnswers?.[idx] ?? ''),
+      placeholder: media ? '寫一句配文…' : '自由填入任何詞語…',
+      autocomplete: 'off',
+      'aria-label': labelText,
+    });
+    input.addEventListener('input', () => {
+      if (!state.gameRound || state.gameRound.isSubmitted) return;
+      state.gameRound.selectedAnswers[idx] = input.value;
+      renderGameWhiteboard();
+      $('game-submit').disabled = !canSubmitRound(state.gameRound);
+      savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (idx + 1 < round.blanksCount) {
+        const nextInput = container.querySelectorAll('.game-fill-input')[idx + 1];
+        if (nextInput) nextInput.focus();
+      } else if (canSubmitRound(state.gameRound)) {
+        $('game-submit').click();
+      }
+    });
+    return el('label', { class: 'game-fill-field' },
+      el('span', { class: 'game-fill-label', textContent: labelText }),
+      input,
+    );
+  });
+  container.replaceChildren(...nodes);
+}
+
 function renderGameView() {
   if (state.view !== 'game') return;
   syncGameSelection();
   renderGamePackButton();
 
   const mode = state.gameMode;
-  const reverse = state.gameReverse;
+  const variant = state.gameVariant;
   const media = isMediaGameMode(mode);
   const roundKind = media ? 'image' : 'text';
 
-  if (reverse) {
+  if (variant === 'prompt') {
+    $('game-refresh-question').textContent = '✕ 清空';
+    $('game-redraw-hand').hidden = false;
+  } else if (variant === 'fill') {
+    $('game-refresh-question').textContent = mode === 'gif' ? '↻ 換動圖' : (mode === 'image' ? '↻ 換圖片' : '↻ 換題');
+    $('game-redraw-hand').hidden = true;
+  } else if (variant === 'reverse') {
     $('game-refresh-question').textContent = mode === 'gif' ? '↻ 換動圖' : (mode === 'image' ? '↻ 換圖片' : '↻ 換答案');
+    $('game-redraw-hand').hidden = false;
   } else {
     $('game-refresh-question').textContent = media ? '↻ 換情境' : '↻ 換題';
+    $('game-redraw-hand').hidden = false;
   }
 
   const revCountWrap = $('game-reverse-count-wrap');
-  if (reverse && !media) {
+  if (variant === 'reverse' && !media) {
     const avail = getReverseTextAvailability(getCombinedGamePack());
     revCountWrap.hidden = false;
     $('game-reverse-1').disabled = !avail.canOne;
@@ -4614,16 +4836,21 @@ function renderGameView() {
   $('game-history-count').textContent = historyRecords.length;
 
   const round = state.gameRound && (state.gameRound.mode ?? 'text') === roundKind &&
-      Boolean(state.gameRound.reverse) === reverse &&
-      (!reverse || media || state.gameRound.promptCount === state.gameReverseCount)
+      (state.gameRound.variant ?? (state.gameRound.reverse ? 'reverse' : 'normal')) === variant &&
+      (variant !== 'reverse' || media || state.gameRound.promptCount === state.gameReverseCount)
     ? state.gameRound
     : ensureGameRound();
 
   const handWrap = $('game-hand');
   const handTop = $('game-hand-top');
   const handBottom = $('game-hand-bottom');
-  if (!round || round.question === null || round.question === undefined) {
+  const promptBar = $('game-prompt-bar');
+  const fillStage = $('game-fill-stage');
+  if (!round || (variant !== 'prompt' && (round.question === null || round.question === undefined))) {
     renderGameWhiteboard();
+    promptBar.hidden = true;
+    fillStage.hidden = true;
+    handWrap.hidden = false;
     handTop.replaceChildren();
     handBottom.replaceChildren();
     handTop.hidden = true;
@@ -4640,19 +4867,54 @@ function renderGameView() {
 
   const { selectedAnswers, isSubmitted, hand } = round;
   document.querySelector('.game-whiteboard')?.classList.toggle('is-submitted', Boolean(isSubmitted));
+
+  // 命題系列輸入列
+  if (variant === 'prompt' && !isSubmitted) {
+    promptBar.hidden = false;
+    const pInput = $('game-prompt-input');
+    pInput.placeholder = media ? '輸入自訂情境文字…' : '輸入自訂填空題（用 ___ 表示空格）…';
+    if (document.activeElement !== pInput) pInput.value = String(round.promptInput ?? '');
+    $('game-prompt-insert-blank').hidden = media;
+    const hint = $('game-prompt-hint');
+    if (state.gamePromptError) {
+      hint.textContent = state.gamePromptError;
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+      hint.textContent = '';
+    }
+  } else {
+    promptBar.hidden = true;
+  }
+
   const shouldAnimateDeal = state.gameLastRenderedDealSeq !== state.gameHandDealSeq;
   state.gameLastRenderedDealSeq = state.gameHandDealSeq;
-  $('game-refresh-question').disabled = isSubmitted;
+  $('game-refresh-question').disabled = isSubmitted || (variant === 'prompt' && !String(round.promptInput ?? '').trim());
   $('game-redraw-hand').disabled = isSubmitted;
-  $('game-reverse-1').disabled = isSubmitted || (reverse && !media ? !getReverseTextAvailability(getCombinedGamePack()).canOne : false);
-  $('game-reverse-2').disabled = isSubmitted || (reverse && !media ? !getReverseTextAvailability(getCombinedGamePack()).canTwo : false);
+  $('game-reverse-1').disabled = isSubmitted || (variant === 'reverse' && !media ? !getReverseTextAvailability(getCombinedGamePack()).canOne : false);
+  $('game-reverse-2').disabled = isSubmitted || (variant === 'reverse' && !media ? !getReverseTextAvailability(getCombinedGamePack()).canTwo : false);
   $('game-submit').hidden = isSubmitted;
   $('game-submit').disabled = !canSubmitRound(round);
   $('game-next').hidden = !isSubmitted;
   $('game-save-image').hidden = !isSubmitted;
 
-  const slotsFull = selectedAnswers.every((a) => a !== null);
-  const handIsImages = media && !reverse;
+  // 填詞系列自由輸入區（不顯示手牌）
+  if (variant === 'fill') {
+    handWrap.hidden = true;
+    handTop.hidden = true;
+    handBottom.hidden = true;
+    fillStage.hidden = isSubmitted;
+    if (!isSubmitted) renderGameFillInputs(round);
+    return;
+  }
+
+  fillStage.hidden = true;
+  handWrap.hidden = false;
+
+  const slotsFull = variant === 'prompt' && !media
+    ? (!round.question || selectedAnswers.length === 0 || selectedAnswers.every((a) => a !== null))
+    : selectedAnswers.every((a) => a !== null);
+  const handIsImages = media && variant !== 'reverse';
   handWrap.classList.toggle('game-image-hand', handIsImages);
 
   let cardNodes;
@@ -4684,7 +4946,7 @@ function renderGameView() {
       });
       return cardBtn;
     });
-  } else if (reverse) {
+  } else if (variant === 'reverse') {
     cardNodes = hand.map((item, idx) => {
       const text = media ? String(item) : questionToText(item);
       const cardBtn = el('button', {
@@ -4830,11 +5092,9 @@ function renderPlayHistoryModal() {
     const timeText = rec.timestamp
       ? new Date(rec.timestamp).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })
       : '';
-    const isGif = rec?.packMode === 'gif';
-    const mediaBase = isGif ? '動圖' : '簡報';
-    const modeTag = isImage
-      ? (rec.reverse ? `${mediaBase}反轉・` : `${mediaBase}・`)
-      : (rec.reverse ? '經典反轉・' : '經典・');
+    const recPackMode = rec?.packMode ?? (isImage ? 'image' : 'text');
+    const recVariant = rec?.variant ?? (rec?.reverse ? 'reverse' : 'normal');
+    const modeTag = `${getPlayModeLabel(recPackMode, recVariant)}・`;
     const foot = el('div', { class: 'play-history-foot' },
       el('span', { textContent: `${modeTag}${timeText}` }),
       saveBtn,
@@ -4855,20 +5115,19 @@ function bindGameMode() {
     const btn = e.target.closest('.game-mode-option');
     if (!btn || btn.disabled) return;
     const nextMode = btn.dataset.playMode;
-    const nextReverse = btn.dataset.playReverse === 'true';
+    const nextVariant = btn.dataset.playVariant || 'normal';
     const modeChanged = nextMode !== state.gameMode;
-    const revChanged = nextReverse !== state.gameReverse;
+    const varChanged = nextVariant !== state.gameVariant;
     closeGameModePopover();
-    if (!modeChanged && !revChanged) return;
+    if (!modeChanged && !varChanged) return;
 
     state.gameMode = nextMode;
-    state.gameReverse = nextReverse;
+    state.gameVariant = nextVariant;
     state.gameHoverHandIndex = null;
-    if (modeChanged) {
+    state.gamePromptError = null;
+    if (modeChanged || !isCombinedPlayable(getSelectedGameEntries().map((x) => x.pack), nextMode, nextVariant)) {
       const withCards = entriesForGameMode(nextMode).filter((x) => packHasAnyCard(x.pack, nextMode));
-      const singlePlayable = withCards.filter((x) =>
-        isMediaGameMode(nextMode) ? isImagePackPlayable(x.pack) : isTextPackPlayable(x.pack),
-      );
+      const singlePlayable = withCards.filter((x) => isCombinedPlayable([x.pack], nextMode, nextVariant));
       if (singlePlayable.some((x) => x.id === state.entry.id)) {
         state.gameSelectedPackIds = [state.entry.id];
       } else if (singlePlayable.length > 0) {
@@ -4882,6 +5141,33 @@ function bindGameMode() {
     bumpHandDeal();
     renderGameView();
     triggerWhiteboardAnim('refresh');
+  });
+  const promptInput = $('game-prompt-input');
+  const applyPromptInput = () => {
+    if (!state.gameRound || state.gameRound.variant !== 'prompt' || state.gameRound.isSubmitted) return;
+    const res = updatePromptRoundInput(state.gameRound, promptInput.value);
+    state.gamePromptError = res.error;
+    savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
+    renderGameView();
+  };
+  promptInput.addEventListener('input', applyPromptInput);
+  promptInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (canSubmitRound(state.gameRound)) $('game-submit').click();
+      else promptInput.blur();
+    }
+  });
+  $('game-prompt-insert-blank').addEventListener('click', () => {
+    if (!state.gameRound || state.gameRound.variant !== 'prompt' || state.gameRound.isSubmitted) return;
+    const start = promptInput.selectionStart ?? promptInput.value.length;
+    const end = promptInput.selectionEnd ?? start;
+    const nextVal = `${promptInput.value.slice(0, start)}___${promptInput.value.slice(end)}`;
+    promptInput.value = nextVal;
+    const caret = start + 3;
+    promptInput.focus();
+    try { promptInput.setSelectionRange(caret, caret); } catch { /* 略過不支援環境 */ }
+    applyPromptInput();
   });
   $('game-pack-btn').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -4904,7 +5190,7 @@ function bindGameMode() {
     const validIds = new Set(entriesForGameMode(mode).filter((e) => packHasAnyCard(e.pack, mode)).map((e) => e.id));
     const nextIds = [...new Set(state.gamePopoverDraftIds.filter((id) => validIds.has(id)))];
     const nextPacks = state.library.entries.filter((e) => nextIds.includes(e.id)).map((e) => e.pack);
-    if (!nextIds.length || !isCombinedPlayable(nextPacks, mode, state.gameReverse)) return;
+    if (!nextIds.length || !isCombinedPlayable(nextPacks, mode, state.gameVariant)) return;
     const prevKey = getGameSessionKey();
     state.gameSelectedPackIds = nextIds;
     const nextKey = getGameSessionKey();
@@ -4931,7 +5217,7 @@ function bindGameMode() {
   });
   for (const [id, count] of [['game-reverse-1', 1], ['game-reverse-2', 2]]) {
     $(id).addEventListener('click', () => {
-      if (!state.gameReverse || isMediaGameMode(state.gameMode)) return;
+      if (state.gameVariant !== 'reverse' || isMediaGameMode(state.gameMode)) return;
       if (state.gameReverseCount === count) return;
       const avail = getReverseTextAvailability(getCombinedGamePack());
       if ((count === 1 && !avail.canOne) || (count === 2 && !avail.canTwo)) return;
@@ -4945,13 +5231,26 @@ function bindGameMode() {
   }
   $('game-refresh-question').addEventListener('click', () => {
     const combinedPack = getCombinedGamePack();
-    const ok = state.gameReverse
-      ? refreshReverseRoundPrompt(state.gameRound, combinedPack)
-      : (isMediaGameMode(state.gameMode)
-          ? refreshImageRoundQuestion(state.gameRound, combinedPack)
-          : refreshRoundQuestion(state.gameRound, combinedPack));
+    const variant = state.gameVariant;
+    if (variant === 'prompt') {
+      updatePromptRoundInput(state.gameRound, '');
+      state.gamePromptError = null;
+      $('game-prompt-input').value = '';
+      savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
+      renderGameView();
+      triggerWhiteboardAnim('refresh');
+      return;
+    }
+    const ok = variant === 'fill'
+      ? refreshFillRoundPrompt(state.gameRound, combinedPack)
+      : (variant === 'reverse'
+          ? refreshReverseRoundPrompt(state.gameRound, combinedPack)
+          : (isMediaGameMode(state.gameMode)
+              ? refreshImageRoundQuestion(state.gameRound, combinedPack)
+              : refreshRoundQuestion(state.gameRound, combinedPack)));
     if (ok) {
       state.gameHoverHandIndex = null;
+      state.gameFillRenderKey = '';
       savePlaySession(getSessionStore(), getGameSessionKey(), state.gameRound);
       renderGameView();
       triggerWhiteboardAnim('refresh');
@@ -4959,7 +5258,7 @@ function bindGameMode() {
   });
   $('game-redraw-hand').addEventListener('click', () => {
     const combinedPack = getCombinedGamePack();
-    const ok = state.gameReverse
+    const ok = state.gameVariant === 'reverse'
       ? redrawReverseRoundHand(state.gameRound, combinedPack)
       : (isMediaGameMode(state.gameMode)
           ? redrawImageRoundHand(state.gameRound, combinedPack)
