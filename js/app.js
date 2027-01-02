@@ -98,6 +98,8 @@ import {
   isEmptyPage,
   assignPacksToSlots,
   AssignMode,
+  MAX_COMMUNITY_PER_MODE,
+  normalizeCommunityByMode,
   communityStatus,
   pageContentKey,
   packToPage,
@@ -3272,15 +3274,16 @@ function saveSettingsState() {
       storage.removeItem(STORAGE_SETTINGS);
       return;
     }
-    const { doc, fileName, filePath, mtimeMs, slotsByMode } = state.settings;
+    const { doc, fileName, filePath, mtimeMs, slotsByMode, communityByMode } = state.settings;
     storage.setItem(STORAGE_SETTINGS, JSON.stringify({
-      version: 2,
+      version: 3,
       text: doc.text,
       fileName,
       filePath,
       mtimeMs,
       slots: slotsByMode[PACK_MODE.GENERAL] ?? [],
       slotsByMode,
+      communityByMode: normalizeCommunityByMode(doc, communityByMode),
     }));
   } catch (err) {
     saveError = `無法儲存設定檔：${err.message}`;
@@ -3295,6 +3298,7 @@ function loadSettingsState() {
     const saved = JSON.parse(raw);
     const doc = parseSettings(saved.text);
     const slotsByMode = normalizeSlotsByMode(doc, saved.slotsByMode, saved.slots);
+    const communityByMode = normalizeCommunityByMode(doc, saved.communityByMode);
     const filePath = typeof saved.filePath === 'string' ? saved.filePath : null;
     const mtimeMs = filePath && typeof saved.mtimeMs === 'number' ? saved.mtimeMs : null;
     return {
@@ -3304,6 +3308,7 @@ function loadSettingsState() {
       mtimeMs,
       slots: slotsByMode[PACK_MODE.GENERAL],
       slotsByMode,
+      communityByMode,
     };
   } catch {
     return null;
@@ -3355,7 +3360,15 @@ async function loadSettingsText(text, fileName, { open = true, errorNode = null,
       .find((x) => x.entryId)?.entryId ?? null;
     state.library.activeId = firstEntryId;
   }
-  state.settings = { doc, fileName, filePath, mtimeMs: filePath ? mtimeMs : null, slots, slotsByMode };
+  state.settings = {
+    doc,
+    fileName,
+    filePath,
+    mtimeMs: filePath ? mtimeMs : null,
+    slots,
+    slotsByMode,
+    communityByMode: normalizeCommunityByMode(doc),
+  };
   saveSettingsState();
   resetFilters();
   renderAll();
@@ -3484,31 +3497,163 @@ function renderSettings() {
   }));
 
   const warn = $('settings-warn');
-  const communityIdsForMode = mode === PACK_MODE.IMAGE
-    ? (doc.community?.image ?? [])
-    : (mode === PACK_MODE.GIF ? (doc.community?.gif ?? []) : (doc.community?.general ?? doc.community?.all ?? []));
+  const currentCommunity = getSettingsCommunity();
+  const communityIdsForMode = currentCommunity[mode] ?? [];
   const enabledCount = resolved.selected.length + communityIdsForMode.length;
   warn.hidden = enabledCount > 0;
   warn.textContent = enabledCount ? '' : `目前沒有任何啟用的${spec.label}卡包欄位。`;
   renderCommunitySummary(doc);
 }
 
-/** 設定檔中啟用的工作坊卡包（目前只顯示，不能在這裡切換） */
+let workshopAutoloadPromise = null;
+
+function getSettingsCommunity() {
+  if (!state.settings) return { general: [], image: [], gif: [] };
+  if (!state.settings.communityByMode) {
+    state.settings.communityByMode = normalizeCommunityByMode(state.settings.doc);
+  }
+  return state.settings.communityByMode;
+}
+
+function hasUnsavedCommunityChanges() {
+  if (!state.settings) return false;
+  const orig = normalizeCommunityByMode(state.settings.doc);
+  const curr = getSettingsCommunity();
+  return [PACK_MODE.GENERAL, PACK_MODE.IMAGE, PACK_MODE.GIF].some((m) => {
+    const a = orig[m] ?? [];
+    const b = curr[m] ?? [];
+    return a.length !== b.length || a.some((id) => !b.includes(id));
+  });
+}
+
+function setCommunityPackEnabled(mode, fileId, enabled) {
+  if (!state.settings) {
+    toast('請先開啟遊戲設定檔（settings.json），才能修改工作坊卡包啟用狀態');
+    return false;
+  }
+  const normMode = normalizePackMode(mode);
+  const id = String(fileId ?? '').trim();
+  if (!/^\d+$/.test(id)) return false;
+
+  const byMode = getSettingsCommunity();
+  const list = byMode[normMode] ?? [];
+  const exists = list.includes(id);
+
+  if (enabled) {
+    if (exists) return true;
+    if (list.length >= MAX_COMMUNITY_PER_MODE) {
+      toast(`${SHELF_SPECS[normMode].label}模式最多只能同時啟用 ${MAX_COMMUNITY_PER_MODE} 個工作坊卡包（目前已達 ${MAX_COMMUNITY_PER_MODE}/${MAX_COMMUNITY_PER_MODE}），請先停用其他卡包`);
+      return false;
+    }
+    byMode[normMode] = [...list, id];
+  } else {
+    if (!exists) return true;
+    byMode[normMode] = list.filter((x) => x !== id);
+  }
+
+  saveSettingsState();
+  if ($('dlg-settings').open) renderSettings();
+  if ($('dlg-workshop').open) renderWorkshop();
+  if ($('dlg-workshop-preview').open) updateWorkshopPreviewToggle();
+  return true;
+}
+
+function maybeAutoloadWorkshopForSettings() {
+  if (!desktop || workshop || !desktopConsent || workshopAutoloadPromise) return;
+  workshopAutoloadPromise = desktop.findWorkshop()
+    .then((res) => {
+      if (res) {
+        setWorkshop(res);
+        if ($('dlg-settings').open && state.settings) renderSettings();
+        if ($('dlg-workshop').open) renderWorkshop();
+      }
+    })
+    .catch(() => {})
+    .finally(() => { workshopAutoloadPromise = null; });
+}
+
+/** 設定檔中各模式啟用的工作坊卡包（支援直接勾選／取消，各模式上限 7 包） */
 function renderCommunitySummary(doc) {
-  const c = doc.community ?? {};
-  const ids = [...new Set([...(c.all ?? []), ...(c.general ?? []), ...(c.image ?? []), ...(c.gif ?? [])])];
-  $('settings-community').hidden = !ids.length && !desktop;
+  const mode = state.settingsMode;
+  const spec = SHELF_SPECS[mode];
+  const byMode = getSettingsCommunity();
+  const modeIds = byMode[mode] ?? [];
+  const gCount = byMode[PACK_MODE.GENERAL].length;
+  const iCount = byMode[PACK_MODE.IMAGE].length;
+  const fCount = byMode[PACK_MODE.GIF].length;
+  const anyEnabled = gCount + iCount + fCount > 0;
+
+  $('settings-community').hidden = !anyEnabled && !desktop && !state.settings;
   $('settings-community-open').hidden = !desktop;
-  if (!ids.length) {
-    $('settings-community-text').textContent = '這個設定檔沒有啟用任何 Steam 工作坊卡包。';
+  $('settings-community-title').textContent = `Steam 工作坊卡包（${spec.label}：${modeIds.length}/${MAX_COMMUNITY_PER_MODE}）`;
+  $('settings-community-overview').textContent =
+    `全部模式：經典 ${gCount}/${MAX_COMMUNITY_PER_MODE} ・ 簡報 ${iCount}/${MAX_COMMUNITY_PER_MODE} ・ 動圖 ${fCount}/${MAX_COMMUNITY_PER_MODE}`;
+
+  if (desktop && !workshop && desktopConsent) maybeAutoloadWorkshopForSettings();
+
+  const notes = [];
+  if (doc.community?.legacyMismatch) {
+    notes.push('偵測到舊版欄位 selectedCommunityFileIds 與 selectedCommunityGeneralFileIds 內容不同，儲存時會自動以經典模式清單同步。');
+  }
+  notes.push(`每個模式最多可同時啟用 ${MAX_COMMUNITY_PER_MODE} 個工作坊卡包；修改後按下「儲存設定檔」或「下載設定檔」才會寫入 settings.json。`);
+  if (hasUnsavedCommunityChanges()) {
+    notes.push('⚠ 工作坊啟用狀態有尚未儲存的變更。');
+  }
+  $('settings-community-text').textContent = notes.join(' ');
+
+  const listEl = $('settings-community-list');
+  const candidates = new Map();
+  for (const id of modeIds) {
+    const item = workshop?.items.find((x) => x.fileId === id);
+    candidates.set(id, { id, item, title: item?.info.title || '（本機未找到此卡包）', enabled: true, missing: !item });
+  }
+  if (workshop?.items) {
+    for (const item of workshop.items) {
+      if (normalizePackMode(item.info.mode) !== mode) continue;
+      if (!candidates.has(item.fileId)) {
+        candidates.set(item.fileId, {
+          id: item.fileId,
+          item,
+          title: item.info.title || '（未命名）',
+          enabled: false,
+          missing: false,
+        });
+      }
+    }
+  }
+
+  const rows = [...candidates.values()].sort((a, b) => {
+    if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+    return a.title.localeCompare(b.title, 'zh-Hant');
+  });
+
+  if (!rows.length) {
+    listEl.hidden = true;
+    listEl.replaceChildren();
     return;
   }
-  const names = ids.map((id) => {
-    const item = workshop?.items.find((x) => x.fileId === id);
-    return item?.info.title ? `「${item.info.title}」` : `ID ${id}`;
-  });
-  $('settings-community-text').textContent =
-    `已啟用 ${ids.length} 個 Steam 工作坊卡包：${names.join('、')}。工作坊卡包只能讀取，儲存或下載設定檔時啟用狀態會原樣保留。`;
+
+  const isFull = modeIds.length >= MAX_COMMUNITY_PER_MODE;
+  listEl.replaceChildren(...rows.map((row) => {
+    const blocked = !row.enabled && isFull;
+    const cb = el('input', {
+      type: 'checkbox',
+      checked: row.enabled,
+      disabled: blocked,
+      dataset: { communityToggle: row.id, communityMode: mode },
+    });
+    const metaText = row.missing ? '未找到' : (row.item?.info.isMedia ? `${row.item.info.imageQuestions}情・${row.item.info.imageAnswers}圖` : `${row.item?.info.questions ?? 0}題・${row.item?.info.answers ?? 0}答`);
+    const label = el('label', {
+      class: `community-toggle-item${row.enabled ? ' is-enabled' : ''}${blocked ? ' is-disabled' : ''}`,
+      title: blocked ? `${spec.label}模式已達 ${MAX_COMMUNITY_PER_MODE} 包上限，請先取消勾選其他卡包` : row.title,
+    },
+      cb,
+      el('span', { class: 'community-toggle-label', textContent: row.title }),
+      el('span', { class: 'community-toggle-meta', textContent: metaText }),
+    );
+    return el('li', {}, label);
+  }));
+  listEl.hidden = false;
 }
 
 function onSlotChange(e) {
@@ -3549,7 +3694,7 @@ function settingsOutput() {
     shelves[mode] = { pages: r.pages, selected: r.selected };
   }
   const style = document.querySelector('input[name="settings-style"]:checked')?.value;
-  return buildSettings(doc, { shelves, style });
+  return buildSettings(doc, { shelves, community: getSettingsCommunity(), style });
 }
 
 function settingsHasErrors() {
@@ -3820,7 +3965,7 @@ async function multiOutput() {
   for (const [m, res] of Object.entries(resolved)) {
     shelves[m] = { pages: res.pages, selected: res.selected };
   }
-  const text = buildSettings(state.settings.doc, { shelves, style: multiStyle() });
+  const text = buildSettings(state.settings.doc, { shelves, community: getSettingsCommunity(), style: multiStyle() });
   state.settings.slotsByMode = nextSlotsByMode;
   state.settings.slots = nextSlotsByMode[PACK_MODE.GENERAL];
   saveSettingsState();
@@ -4280,21 +4425,27 @@ function workshopStatusText() {
   if (!items.length) return '找到工作坊資料夾，但其中沒有卡包。';
   let text = `共 ${items.length} 個工作坊卡包。`;
   if (state.settings) {
-    const enabled = items.filter((x) => communityStatus(state.settings.doc, x.fileId)?.enabled).length;
-    text += `其中 ${enabled} 個在目前開啟的設定檔「${state.settings.fileName}」中啟用。`;
-    const missing = state.settings.doc.community.all.filter((id) => !items.some((x) => x.fileId === id));
-    if (missing.length) text += `設定檔中另有 ${missing.length} 個啟用的卡包沒有在電腦中找到（ID ${missing.join('、')}），可能已取消訂閱或尚未下載。`;
+    const byMode = getSettingsCommunity();
+    const g = byMode[PACK_MODE.GENERAL];
+    const i = byMode[PACK_MODE.IMAGE];
+    const f = byMode[PACK_MODE.GIF];
+    text += `「${state.settings.fileName}」啟用：經典 ${g.length}/${MAX_COMMUNITY_PER_MODE}、簡報 ${i.length}/${MAX_COMMUNITY_PER_MODE}、動圖 ${f.length}/${MAX_COMMUNITY_PER_MODE}。`;
+    const missing = [...new Set([...g, ...i, ...f])].filter((id) => !items.some((x) => x.fileId === id));
+    if (missing.length) text += `另有 ${missing.length} 個已啟用的卡包未在電腦中找到，可能已取消訂閱或尚未下載。`;
+    if (hasUnsavedCommunityChanges()) text += '（有未儲存的啟用狀態變更）';
   } else {
-    text += '開啟遊戲設定檔後可以看到哪些卡包已在遊戲中啟用。';
+    text += '開啟遊戲設定檔後可以看到並修改各模式的啟用狀態（每個模式上限 7 包）。';
   }
   return text;
 }
 
 function workshopItemNode(item) {
   const { info } = item;
+  const itemMode = normalizePackMode(info.mode);
   const title = el('p', { class: 'workshop-title' }, info.title || '（未命名）');
   title.append(el('span', { class: `tag mode-tag${packModeTagClass(info.mode)}`, textContent: packModeShortLabel(info.mode) }));
-  const status = state.settings ? communityStatus(state.settings.doc, item.fileId) : null;
+  const byMode = state.settings ? getSettingsCommunity() : null;
+  const status = state.settings ? communityStatus(state.settings.doc, item.fileId, byMode) : null;
   if (status) {
     title.append(el('span', { class: `tag${status.enabled ? ' on' : ''}`, textContent: status.enabled ? '已啟用' : '未啟用' }));
   }
@@ -4317,7 +4468,6 @@ function workshopItemNode(item) {
     parts.push(`${info.questions} 題・${info.answers} 答`);
     if (info.imageQuestions || info.imageAnswers) parts.push(`媒體 ${info.imageQuestions} 情・${info.imageAnswers} 圖`);
   }
-  if (item.fileId) parts.push(`ID ${item.fileId}`);
   if (item.mtimeMs) parts.push(`更新於 ${formatTime(item.mtimeMs)}`);
   const meta = el('p', { class: 'workshop-meta' }, parts.join('・'));
   if (info.tags.length) meta.append(el('br'), `標籤：${info.tags.join('、')}`);
@@ -4330,7 +4480,30 @@ function workshopItemNode(item) {
     const matched = candidates.find((p) => normalizePackMode(p.mode) === normalizePackMode(copy.pack.mode)) ?? candidates[0];
     if (matched) hasUpdate = !diffPacks(copy.pack, matched, { ignoreOrder: true }).identical;
   }
+
+  const modeEnabledList = byMode?.[itemMode] ?? [];
+  const isItemEnabled = modeEnabledList.includes(item.fileId);
+  const modeIsFull = !isItemEnabled && modeEnabledList.length >= MAX_COMMUNITY_PER_MODE;
+
   const actions = el('div', { class: 'workshop-actions' },
+    el('button', {
+      type: 'button',
+      textContent: '預覽內容',
+      disabled: !converted,
+      dataset: { workshopPreview: item.fileId },
+    }),
+    ...(state.settings && !convertError
+      ? [el('button', {
+          type: 'button',
+          class: isItemEnabled ? 'active-toggle' : '',
+          textContent: isItemEnabled ? '✓ 已啟用' : '啟用',
+          disabled: modeIsFull,
+          title: modeIsFull
+            ? `${SHELF_SPECS[itemMode].label}模式已達 ${MAX_COMMUNITY_PER_MODE} 包上限，請先停用其他卡包`
+            : (isItemEnabled ? '點擊停用此卡包' : `點擊在${SHELF_SPECS[itemMode].label}模式啟用此卡包`),
+          dataset: { workshopToggle: item.fileId },
+        })]
+      : []),
     el('button', {
       type: 'button',
       class: copy ? '' : 'primary',
@@ -4365,6 +4538,15 @@ function workshopItemNode(item) {
 
 function renderWorkshop() {
   const list = $('workshop-list');
+  const saveBtn = $('workshop-save-settings');
+  if (saveBtn) {
+    saveBtn.hidden = !state.settings;
+    const dirty = hasUnsavedCommunityChanges();
+    saveBtn.classList.toggle('primary', dirty);
+    saveBtn.textContent = desktop
+      ? (dirty ? '儲存啟用狀態（有變更）' : '儲存啟用狀態到設定檔')
+      : '下載設定檔';
+  }
   if (!workshop) {
     list.replaceChildren();
     for (const key of ['all', 'general', 'image', 'gif']) {
@@ -4401,11 +4583,26 @@ function renderWorkshop() {
 }
 
 function onWorkshopClick(e) {
+  const previewBtn = e.target.closest('[data-workshop-preview]');
+  const toggleBtn = e.target.closest('[data-workshop-toggle]');
   const copyBtn = e.target.closest('[data-workshop-copy]');
   const updateBtn = e.target.closest('[data-workshop-update]');
   const revealBtn = e.target.closest('[data-workshop-reveal]');
   if (revealBtn) {
     desktop.revealWorkshop(revealBtn.dataset.workshopReveal);
+    return;
+  }
+  if (previewBtn && workshop) {
+    const item = workshop.items.find((x) => x.fileId === previewBtn.dataset.workshopPreview);
+    if (item) openWorkshopPreview(item);
+    return;
+  }
+  if (toggleBtn && workshop) {
+    const item = workshop.items.find((x) => x.fileId === toggleBtn.dataset.workshopToggle);
+    if (!item) return;
+    const mode = normalizePackMode(item.info.mode);
+    const list = getSettingsCommunity()[mode] ?? [];
+    setCommunityPackEnabled(mode, item.fileId, !list.includes(item.fileId));
     return;
   }
   if (updateBtn && workshop) {
@@ -4442,6 +4639,185 @@ function onWorkshopClick(e) {
     return;
   }
   openWorkshopCopy(item, result);
+}
+
+/* ------------------------------------------------------------------ */
+/* 工作坊卡包預覽視窗                                                  */
+/* ------------------------------------------------------------------ */
+
+const WORKSHOP_PREVIEW_PAGE_SIZE = 120;
+let previewState = null;
+
+function buildPreviewTabs(pack) {
+  const tabs = [];
+  if (pack.questions?.length) tabs.push({ key: 'questions', label: '題目卡', count: pack.questions.length });
+  if (pack.answers?.length) tabs.push({ key: 'answers', label: '答案卡', count: pack.answers.length });
+  if (pack.imageQuestions?.length) tabs.push({ key: 'image-questions', label: '情境卡', count: pack.imageQuestions.length });
+  if (pack.imageAnswers?.length) {
+    tabs.push({
+      key: 'image-answers',
+      label: isGifPack(pack) ? '動圖卡' : '圖片卡',
+      count: pack.imageAnswers.length,
+    });
+  }
+  if (!tabs.length) {
+    if (isMediaPack(pack)) {
+      tabs.push({ key: 'image-questions', label: '情境卡', count: 0 });
+      tabs.push({ key: 'image-answers', label: isGifPack(pack) ? '動圖卡' : '圖片卡', count: 0 });
+    } else {
+      tabs.push({ key: 'questions', label: '題目卡', count: 0 });
+      tabs.push({ key: 'answers', label: '答案卡', count: 0 });
+    }
+  }
+  return tabs;
+}
+
+function updateWorkshopPreviewToggle() {
+  const btn = $('workshop-preview-toggle');
+  if (!btn || !previewState) return;
+  if (!state.settings) {
+    btn.hidden = true;
+    return;
+  }
+  const mode = normalizePackMode(previewState.item.info.mode);
+  const list = getSettingsCommunity()[mode] ?? [];
+  const enabled = list.includes(previewState.item.fileId);
+  const full = !enabled && list.length >= MAX_COMMUNITY_PER_MODE;
+  btn.hidden = false;
+  btn.disabled = full;
+  btn.classList.toggle('primary', !enabled && !full);
+  btn.textContent = enabled
+    ? `✓ 已啟用（${list.length}/${MAX_COMMUNITY_PER_MODE}）`
+    : (full ? `已達上限（${MAX_COMMUNITY_PER_MODE}/${MAX_COMMUNITY_PER_MODE}）` : `在${SHELF_SPECS[mode].label}模式啟用`);
+}
+
+function renderColoredInlineNodes(text) {
+  const parsed = parseColoredText(text);
+  return parsed.segments.map((seg) => {
+    const safeColor = seg.color && /^#[0-9A-F]{6,8}$/i.test(seg.color) ? seg.color : null;
+    return safeColor ? el('span', { style: `color: ${safeColor}`, textContent: seg.text }) : seg.text;
+  });
+}
+
+function renderWorkshopPreviewContent() {
+  if (!previewState) return;
+  const { pack, tabs, tab, query, page } = previewState;
+  const q = query.trim().toLowerCase();
+
+  $('workshop-preview-tabs').replaceChildren(...tabs.map((t) =>
+    el('button', {
+      type: 'button',
+      role: 'tab',
+      'aria-selected': String(t.key === tab),
+      dataset: { previewTab: t.key },
+    }, `${t.label} `, el('span', { class: 'badge', textContent: t.count })),
+  ));
+
+  let items = [];
+  if (tab === 'questions') {
+    items = (pack.questions ?? [])
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => !q || `${item.segmentA} ${item.segmentB} ${item.segmentC ?? ''}`.toLowerCase().includes(q));
+  } else if (tab === 'answers') {
+    items = (pack.answers ?? [])
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => !q || parseColoredText(item).text.toLowerCase().includes(q));
+  } else if (tab === 'image-questions') {
+    items = (pack.imageQuestions ?? [])
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => !q || String(item).toLowerCase().includes(q));
+  } else if (tab === 'image-answers') {
+    items = (pack.imageAnswers ?? [])
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => !q || String(item?.url ?? '').toLowerCase().includes(q));
+  }
+
+  const totalPages = Math.max(1, Math.ceil(items.length / WORKSHOP_PREVIEW_PAGE_SIZE));
+  const safePage = Math.max(1, Math.min(page, totalPages));
+  previewState.page = safePage;
+  const start = (safePage - 1) * WORKSHOP_PREVIEW_PAGE_SIZE;
+  const slice = items.slice(start, start + WORKSHOP_PREVIEW_PAGE_SIZE);
+
+  $('workshop-preview-count').textContent = q ? `符合 ${items.length} 張` : `共 ${items.length} 張`;
+
+  const grid = $('workshop-preview-grid');
+  if (!slice.length) {
+    grid.replaceChildren(el('div', { class: 'ws-preview-empty', textContent: q ? '找不到符合搜尋條件的卡片' : '此分類目前沒有卡片' }));
+  } else {
+    grid.replaceChildren(...slice.map(({ item, idx }) => {
+      const no = el('span', { class: 'ws-card-no', textContent: `#${idx + 1}` });
+      if (tab === 'questions') {
+        const hasSecond = questionBlankCount(item) === 2;
+        return el('div', { class: 'ws-preview-card' },
+          no,
+          el('div', {},
+            item.segmentA,
+            el('span', { class: 'ws-blank', textContent: '＿＿＿＿' }),
+            item.segmentB,
+            ...(hasSecond ? [el('span', { class: 'ws-blank', textContent: '＿＿＿＿' }), item.segmentC ?? ''] : []),
+          ),
+        );
+      }
+      if (tab === 'answers') {
+        return el('div', { class: 'ws-preview-card ws-answer-card' }, no, el('span', {}, ...renderColoredInlineNodes(item)));
+      }
+      if (tab === 'image-questions') {
+        return el('div', { class: 'ws-preview-card' }, no, el('div', { textContent: String(item) }));
+      }
+      const url = String(item?.url ?? '').trim();
+      return el('a', {
+        class: 'ws-preview-card ws-media-card',
+        href: url || '#',
+        target: '_blank',
+        rel: 'noopener',
+        title: url || '開啟原圖',
+      },
+        no,
+        el('img', { src: url, alt: `圖片卡 #${idx + 1}`, loading: 'lazy' }),
+      );
+    }));
+  }
+
+  const pager = $('workshop-preview-pager');
+  pager.hidden = totalPages <= 1;
+  $('workshop-preview-page-info').textContent = `第 ${safePage} / ${totalPages} 頁`;
+  $('workshop-preview-prev').disabled = safePage <= 1;
+  $('workshop-preview-next').disabled = safePage >= totalPages;
+}
+
+function openWorkshopPreview(item) {
+  let result;
+  try {
+    result = workshopToPack(item.data);
+  } catch (err) {
+    toast(`無法預覽：${err.message}`);
+    return;
+  }
+  const { pack } = result;
+  const { info } = item;
+  const tabs = buildPreviewTabs(pack);
+  previewState = { item, result, pack, tabs, tab: tabs[0].key, query: '', page: 1 };
+
+  $('dlg-workshop-preview-title').textContent = `預覽：${info.title || '（未命名）'}`;
+  const metaParts = [packModeFullLabel(info.mode), formatPackModeCounts(pack)];
+  if (info.tags?.length) metaParts.push(`標籤：${info.tags.join('、')}`);
+  $('workshop-preview-meta').textContent = metaParts.join(' ・ ');
+
+  const descEl = $('workshop-preview-desc');
+  if (info.description) {
+    descEl.textContent = info.description;
+    descEl.hidden = false;
+  } else {
+    descEl.hidden = true;
+    descEl.textContent = '';
+  }
+
+  $('workshop-preview-search').value = '';
+  const existing = findWorkshopCopy(item, pack);
+  $('workshop-preview-copy').textContent = existing ? '開啟已複製的卡包' : '複製到我的卡包';
+  updateWorkshopPreviewToggle();
+  renderWorkshopPreviewContent();
+  if (!$('dlg-workshop-preview').open) $('dlg-workshop-preview').showModal();
 }
 
 /** Steam 工作坊頁面網址（fileId 只接受數字，避免組出其他網址） */
@@ -4543,10 +4919,13 @@ async function desktopSave(text, { saveAs = false } = {}) {
   const savedText = typeof result.text === 'string' ? result.text : text;
   try {
     state.settings.doc = parseSettings(savedText);
+    state.settings.communityByMode = normalizeCommunityByMode(state.settings.doc);
   } catch { /* 內容由 buildSettings／後端合併產生，理論上不會失敗 */ }
   Object.assign(state.settings, { filePath: result.path, fileName: result.name, mtimeMs: result.mtimeMs });
   saveSettingsState();
   if ($('dlg-settings').open) renderSettings();
+  if ($('dlg-workshop').open) renderWorkshop();
+  if ($('dlg-workshop-preview').open) updateWorkshopPreviewToggle();
   const message = `已儲存到「${result.name}」` +
     (result.merged ? '（已保留最新遊戲設定與統計）' : '') +
     (result.backupPath ? '，原檔已備份' : '') +
@@ -4714,8 +5093,74 @@ function initDesktop() {
   $('settings-reload').addEventListener('click', desktopReload);
   $('btn-workshop').hidden = false;
   $('btn-workshop').addEventListener('click', openWorkshop);
-  $('settings-community-open').addEventListener('click', openWorkshop);
+  $('settings-community-open').addEventListener('click', () => {
+    state.workshopFilter = state.settingsMode;
+    openWorkshop();
+  });
+  $('settings-community-list').addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-community-toggle]');
+    if (!cb) return;
+    const ok = setCommunityPackEnabled(cb.dataset.communityMode, cb.dataset.communityToggle, cb.checked);
+    if (!ok) cb.checked = !cb.checked;
+  });
   $('workshop-list').addEventListener('click', onWorkshopClick);
+  $('workshop-save-settings').addEventListener('click', async () => {
+    if (!state.settings) return;
+    if (desktop) await saveSettingsToDisk(!state.settings.filePath);
+    else await downloadSettings();
+  });
+  $('workshop-preview-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-preview-tab]');
+    if (!btn || !previewState) return;
+    previewState.tab = btn.dataset.previewTab;
+    previewState.page = 1;
+    renderWorkshopPreviewContent();
+  });
+  $('workshop-preview-search').addEventListener('input', (e) => {
+    if (!previewState) return;
+    previewState.query = e.target.value;
+    previewState.page = 1;
+    renderWorkshopPreviewContent();
+  });
+  $('workshop-preview-prev').addEventListener('click', () => {
+    if (!previewState || previewState.page <= 1) return;
+    previewState.page -= 1;
+    renderWorkshopPreviewContent();
+    $('workshop-preview-grid').scrollTop = 0;
+  });
+  $('workshop-preview-next').addEventListener('click', () => {
+    if (!previewState) return;
+    previewState.page += 1;
+    renderWorkshopPreviewContent();
+    $('workshop-preview-grid').scrollTop = 0;
+  });
+  $('workshop-preview-toggle').addEventListener('click', () => {
+    if (!previewState) return;
+    const mode = normalizePackMode(previewState.item.info.mode);
+    const list = getSettingsCommunity()[mode] ?? [];
+    setCommunityPackEnabled(mode, previewState.item.fileId, !list.includes(previewState.item.fileId));
+  });
+  $('workshop-preview-html').addEventListener('click', () => {
+    if (!previewState) return;
+    const { item, pack } = previewState;
+    const refs = item.fileId ? [{ id: item.fileId, label: item.info.title || '' }] : [];
+    const html = packToHtmlPreview(pack, { workshopRefs: refs });
+    triggerBlobDownload(html, 'text/html;charset=utf-8', `${safeFilename(item.info.title || pack.label)}.html`);
+    toast('已下載工作坊卡包 HTML 預覽檔案');
+  });
+  $('workshop-preview-copy').addEventListener('click', () => {
+    if (!previewState) return;
+    const { item, result } = previewState;
+    const existing = findWorkshopCopy(item, result.pack);
+    $('dlg-workshop-preview').close();
+    if (existing) {
+      if ($('dlg-workshop').open) $('dlg-workshop').close();
+      switchPack(existing.id);
+      return;
+    }
+    openWorkshopCopy(item, result);
+  });
+  $('dlg-workshop-preview').addEventListener('close', () => { previewState = null; });
   $('workshop-copy-agree').addEventListener('change', (e) => {
     $('workshop-copy-confirm').disabled = !e.target.checked;
   });

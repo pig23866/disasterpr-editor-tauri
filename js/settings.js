@@ -61,13 +61,16 @@ export const SHELF_SPECS = Object.freeze({
   }),
 });
 
-/** 啟用的工作坊卡包：整體、經典、簡報、動圖 */
+/** 啟用的工作坊卡包：整體（舊版／經典同步欄位）、經典、簡報、動圖 */
 export const COMMUNITY_KEYS = Object.freeze({
   all: 'selectedCommunityFileIds',
   general: 'selectedCommunityGeneralFileIds',
   image: 'selectedCommunityImageFileIds',
   gif: 'selectedCommunityGifFileIds',
 });
+
+/** 遊戲中每個模式最多可同時啟用的工作坊卡包數量 */
+export const MAX_COMMUNITY_PER_MODE = 7;
 
 /* ------------------------------------------------------------------ */
 /* JSON 原始文字掃描                                                   */
@@ -285,30 +288,73 @@ export function parseSettings(text) {
 
 /**
  * 讀取啟用的工作坊卡包 ID。ID 可能超過 JavaScript 的安全整數範圍，因此直接從原始文字取出，以字串表示。
- * @returns {{all: string[], general: string[], image: string[]}}
+ * 注意：遊戲本體會將經典模式的啟用清單同時寫入 `selectedCommunityGeneralFileIds` 與舊版相容欄位 `selectedCommunityFileIds`，
+ * 簡報與動圖則分別獨立存於 `selectedCommunityImageFileIds` 與 `selectedCommunityGifFileIds`（各模式上限皆為 7 包）。
+ * @returns {{all: string[], general: string[], image: string[], gif: string[], hasKey: Record<string, boolean>, byMode: Record<string, string[]>, legacyMismatch: boolean}}
  */
 export function parseCommunitySelection(text, members = scanTopLevelMembers(text)) {
   const out = {};
+  const hasKey = {};
   for (const [name, key] of Object.entries(COMMUNITY_KEYS)) {
     const span = members.get(key);
+    hasKey[name] = Boolean(span);
     const raw = span ? text.slice(span.start, span.end) : '';
     out[name] = raw.startsWith('[')
       ? [...new Set([...raw.matchAll(/"?(\d+)"?/g)].map((m) => m[1].replace(/^0+(?=\d)/, '')))]
       : [];
   }
+  const generalIds = hasKey.general ? out.general : out.all;
+  const legacyMismatch = hasKey.general && hasKey.all &&
+    (out.general.length !== out.all.length || out.general.some((id) => !out.all.includes(id)));
+  out.hasKey = hasKey;
+  out.byMode = {
+    [PACK_MODE.GENERAL]: [...generalIds],
+    [PACK_MODE.IMAGE]: [...out.image],
+    [PACK_MODE.GIF]: [...out.gif],
+  };
+  out.legacyMismatch = legacyMismatch;
   return out;
 }
 
-/** 工作坊卡包在設定檔中的啟用狀態 */
-export function communityStatus(doc, fileId) {
-  const id = String(fileId);
-  const c = doc?.community;
-  if (!c) return null;
-  const general = c.general?.includes(id) ?? false;
-  const image = c.image?.includes(id) ?? false;
-  const gif = c.gif?.includes(id) ?? false;
-  const all = c.all?.includes(id) ?? false;
-  return { enabled: all || general || image || gif, general, image, gif };
+/** 正規化單一模式的工作坊 ID 陣列（僅保留純數字字串並去重） */
+export function normalizeCommunityIds(ids) {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of ids) {
+    const clean = String(raw ?? '').trim().replace(/^0+(?=\d)/, '');
+    if (!/^\d+$/.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+/** 依設定檔與可選覆寫值產生各模式的工作坊啟用清單 `{ general, image, gif }` */
+export function normalizeCommunityByMode(doc, rawByMode = null) {
+  const base = doc?.community?.byMode ?? {
+    [PACK_MODE.GENERAL]: doc?.community?.hasKey?.general ? (doc.community.general ?? []) : (doc?.community?.all ?? []),
+    [PACK_MODE.IMAGE]: doc?.community?.image ?? [],
+    [PACK_MODE.GIF]: doc?.community?.gif ?? [],
+  };
+  return {
+    [PACK_MODE.GENERAL]: normalizeCommunityIds(rawByMode?.[PACK_MODE.GENERAL] ?? base[PACK_MODE.GENERAL]),
+    [PACK_MODE.IMAGE]: normalizeCommunityIds(rawByMode?.[PACK_MODE.IMAGE] ?? base[PACK_MODE.IMAGE]),
+    [PACK_MODE.GIF]: normalizeCommunityIds(rawByMode?.[PACK_MODE.GIF] ?? base[PACK_MODE.GIF]),
+  };
+}
+
+/** 工作坊卡包在設定檔（或編輯中的 communityByMode）中的啟用狀態 */
+export function communityStatus(doc, fileId, communityByMode = null) {
+  const id = String(fileId ?? '').trim();
+  const byMode = communityByMode
+    ? normalizeCommunityByMode(doc, communityByMode)
+    : (doc?.community ? normalizeCommunityByMode(doc) : null);
+  if (!byMode) return null;
+  const general = byMode[PACK_MODE.GENERAL].includes(id);
+  const image = byMode[PACK_MODE.IMAGE].includes(id);
+  const gif = byMode[PACK_MODE.GIF].includes(id);
+  return { enabled: general || image || gif, general, image, gif };
 }
 
 /* ------------------------------------------------------------------ */
@@ -429,11 +475,20 @@ function packMediaContentKey(pack) {
   });
 }
 
+/** 將純數字工作坊 ID 陣列輸出為無引號 JSON 整數陣列（避免超過 JS 安全整數造成精度流失，並相容 Unity ulong[]） */
+function formatCommunityIdArray(ids) {
+  const clean = normalizeCommunityIds(ids);
+  if (clean.length > MAX_COMMUNITY_PER_MODE) {
+    throw new CardPackError(`單一模式最多只能同時啟用 ${MAX_COMMUNITY_PER_MODE} 個工作坊卡包（目前選了 ${clean.length} 個）`);
+  }
+  return `[${clean.join(',')}]`;
+}
+
 /**
- * 產生修改後的設定檔文字。只替換有變更的模式欄位與啟用清單，其他內容逐字元保留。
- * 支援舊介面 `{ pages, selected, style }`（僅經典），以及新介面 `{ shelves: { general, image, gif }, style }`。
+ * 產生修改後的設定檔文字。只替換有變更的模式欄位、啟用清單與工作坊啟用清單，其他內容逐字元保留。
+ * 支援舊介面 `{ pages, selected, style }`（僅經典），以及新介面 `{ shelves: { general, image, gif }, community, style }`。
  */
-export function buildSettings(doc, { pages, selected, shelves, style } = {}) {
+export function buildSettings(doc, { pages, selected, shelves, community, style } = {}) {
   let text = doc.text;
   if (doc.inputStyle === 'escaped') text = unescapeNonAscii(text);
 
@@ -460,6 +515,25 @@ export function buildSettings(doc, { pages, selected, shelves, style } = {}) {
       .sort((a, b) => a - b);
     text = replaceMember(text, spec.shelfKey, JSON.stringify(JSON.stringify(shelfObj)));
     text = replaceMember(text, spec.selectedKey, JSON.stringify(indices));
+  }
+
+  if (community && typeof community === 'object') {
+    const members = scanTopLevelMembers(text);
+    const norm = normalizeCommunityByMode(doc, community);
+    const generalRaw = formatCommunityIdArray(norm[PACK_MODE.GENERAL]);
+    // 經典模式：遊戲本體同時維護 selectedCommunityGeneralFileIds 與舊版 selectedCommunityFileIds
+    if (members.has(COMMUNITY_KEYS.general) || norm[PACK_MODE.GENERAL].length > 0 || !members.has(COMMUNITY_KEYS.all)) {
+      text = replaceMember(text, COMMUNITY_KEYS.general, generalRaw);
+    }
+    if (members.has(COMMUNITY_KEYS.all) || norm[PACK_MODE.GENERAL].length > 0) {
+      text = replaceMember(text, COMMUNITY_KEYS.all, generalRaw);
+    }
+    if (members.has(COMMUNITY_KEYS.image) || doc.shelves?.[PACK_MODE.IMAGE]?.present || norm[PACK_MODE.IMAGE].length > 0) {
+      text = replaceMember(text, COMMUNITY_KEYS.image, formatCommunityIdArray(norm[PACK_MODE.IMAGE]));
+    }
+    if (members.has(COMMUNITY_KEYS.gif) || doc.shelves?.[PACK_MODE.GIF]?.present || norm[PACK_MODE.GIF].length > 0) {
+      text = replaceMember(text, COMMUNITY_KEYS.gif, formatCommunityIdArray(norm[PACK_MODE.GIF]));
+    }
   }
 
   const targetStyle = style ?? (doc.inputStyle === 'escaped' ? OutputStyle.ESCAPED : OutputStyle.RAW);

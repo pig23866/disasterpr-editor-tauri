@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "災難公關卡包編輯器",
-  "version": "1.10.2",
+  "version": "1.11.0",
   "identifier": "io.github.felix920506.disasterpr-editor",
   "build": {
     "beforeDevCommand": "node scripts/stage-web.mjs",

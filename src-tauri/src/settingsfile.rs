@@ -10,7 +10,7 @@ use crate::gamepaths::file_mtime_ms;
 
 pub const DEFAULT_KEEP_BACKUPS: usize = 20;
 
-/// 寫入既有設定檔時，只從編輯器輸出替換的卡包欄位；其餘欄位一律保留硬碟最新檔案的原值。
+/// 寫入既有設定檔時，只從編輯器輸出替換的卡包與工作坊啟用欄位；其餘欄位一律保留硬碟最新檔案的原值。
 pub const DECK_MERGE_KEYS: &[&str] = &[
     "deckShelfData",
     "selectedCustomDeckIndices",
@@ -18,6 +18,10 @@ pub const DECK_MERGE_KEYS: &[&str] = &[
     "selectedImageCustomDeckIndices",
     "gifDeckShelfData",
     "selectedGifCustomDeckIndices",
+    "selectedCommunityFileIds",
+    "selectedCommunityGeneralFileIds",
+    "selectedCommunityImageFileIds",
+    "selectedCommunityGifFileIds",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -333,12 +337,13 @@ mod tests {
     #[test]
     fn merge_preserves_latest_game_stats_and_float_format() {
         let disk = r#"{"volume":0.0,"gamesPlayed":42,"selectedCommunityFileIds":[12345678901234567890],"deckShelfData":"{\"pages\":[{\"label\":\"舊\",\"answers\":[],\"questions\":[]}]}","selectedCustomDeckIndices":[0]}"#;
-        let incoming = r#"{"volume":0.5,"gamesPlayed":10,"selectedCommunityFileIds":[],"deckShelfData":"{\"pages\":[{\"label\":\"新卡包\",\"answers\":[\"甲\"],\"questions\":[]}]}","selectedCustomDeckIndices":[0,1]}"#;
+        let incoming = r#"{"volume":0.5,"gamesPlayed":10,"selectedCommunityFileIds":[3694153150],"selectedCommunityGeneralFileIds":[3694153150],"deckShelfData":"{\"pages\":[{\"label\":\"新卡包\",\"answers\":[\"甲\"],\"questions\":[]}]}","selectedCustomDeckIndices":[0,1]}"#;
 
         let merged = merge_deck_fields(disk, incoming).expect("merge should succeed");
         assert!(merged.contains(r#""volume":0.0"#));
         assert!(merged.contains(r#""gamesPlayed":42"#));
-        assert!(merged.contains(r#""selectedCommunityFileIds":[12345678901234567890]"#));
+        assert!(merged.contains(r#""selectedCommunityFileIds":[3694153150]"#));
+        assert!(merged.contains(r#""selectedCommunityGeneralFileIds":[3694153150]"#));
         assert!(merged.contains("新卡包"));
         assert!(merged.contains(r#""selectedCustomDeckIndices":[0,1]"#));
         assert!(!merged.contains(r#""gamesPlayed":10"#));

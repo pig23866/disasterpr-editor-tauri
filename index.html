@@ -789,10 +789,16 @@
         </div>
         <ol class="slot-list" id="slot-list"></ol>
         <div class="settings-warn" id="settings-warn" role="alert" hidden></div>
-        <p class="hint community-summary" id="settings-community" hidden>
-          <span id="settings-community-text"></span>
-          <button type="button" id="settings-community-open" hidden>查看工作坊卡包</button>
-        </p>
+        <div class="community-panel" id="settings-community" hidden>
+          <div class="community-panel-head">
+            <strong id="settings-community-title">Steam 工作坊卡包</strong>
+            <span class="hint" id="settings-community-overview"></span>
+            <span class="spacer"></span>
+            <button type="button" id="settings-community-open" hidden>管理／預覽工作坊卡包</button>
+          </div>
+          <p class="hint" id="settings-community-text"></p>
+          <ul class="community-toggle-list" id="settings-community-list" hidden></ul>
+        </div>
         <fieldset class="style-choice">
           <legend>輸出格式</legend>
           <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
@@ -818,7 +824,7 @@
   <dialog id="dlg-workshop" class="wide" aria-labelledby="dlg-workshop-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-workshop-title">Steam 工作坊卡包</h2>
-      <p class="hint">這裡列出你在 Steam 工作坊訂閱的卡包。這些檔案由 Steam 管理，編輯器只會讀取、不會修改；想要修改時，請按「複製到我的卡包」建立一份自己的卡包。</p>
+      <p class="hint">這裡列出你在 Steam 工作坊訂閱的卡包。卡包原檔由 Steam 管理，編輯器不會修改原檔；若已開啟遊戲設定檔，可在這裡預覽內容並切換各模式的啟用狀態（每個模式最多同時啟用 7 包）。</p>
       <p class="hint" id="workshop-status"></p>
       <p class="field-error" id="workshop-error" role="alert" hidden></p>
       <div class="mode-filter-bar" id="workshop-filter-tabs" role="tablist" aria-label="工作坊卡包分類篩選">
@@ -836,7 +842,35 @@
         <button type="button" id="workshop-refresh">重新搜尋</button>
         <button type="button" id="workshop-choose">自行選擇資料夾…</button>
         <span class="spacer"></span>
+        <button type="button" id="workshop-save-settings" hidden>儲存啟用狀態到設定檔</button>
         <button value="close" class="primary">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 預覽 Steam 工作坊卡包 -->
+  <dialog id="dlg-workshop-preview" class="wide" aria-labelledby="dlg-workshop-preview-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-preview-title">預覽工作坊卡包</h2>
+      <p class="hint" id="workshop-preview-meta"></p>
+      <p class="hint workshop-preview-desc" id="workshop-preview-desc" hidden></p>
+      <div class="workshop-preview-toolbar">
+        <div class="mode-filter-bar" id="workshop-preview-tabs" role="tablist" aria-label="預覽卡片分類"></div>
+        <input type="search" id="workshop-preview-search" placeholder="搜尋題目、答案、情境或圖片網址…">
+        <span class="hint" id="workshop-preview-count"></span>
+      </div>
+      <div class="workshop-preview-grid" id="workshop-preview-grid"></div>
+      <div class="pagination-bar" id="workshop-preview-pager" hidden>
+        <button type="button" id="workshop-preview-prev">上一頁</button>
+        <span id="workshop-preview-page-info"></span>
+        <button type="button" id="workshop-preview-next">下一頁</button>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="workshop-preview-toggle" hidden>啟用</button>
+        <button type="button" id="workshop-preview-html">下載 HTML 預覽</button>
+        <button type="button" id="workshop-preview-copy" class="primary">複製到我的卡包</button>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
       </div>
     </form>
   </dialog>
