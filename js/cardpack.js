@@ -1433,6 +1433,8 @@ export function packStats(pack) {
 
 export const MAX_ANSWERS_PER_PACK = 600;
 export const MAX_QUESTIONS_PER_PACK = 400;
+export const MAX_IMAGE_ANSWERS_PER_PACK = 400;
+export const MAX_IMAGE_QUESTIONS_PER_PACK = 600;
 
 /**
  * 將一或多個卡包資料併入目標卡包，自動略過空白與重複項目，並回傳重複明細報告。
@@ -1549,20 +1551,22 @@ export function importItemsWithReport(target, sources) {
 }
 
 /**
- * 依單包上限（預設 600 答案／400 題目）將卡包自動拆分為多個編號卡包。
+ * 依單包上限（經典預設 600 答案／400 題目；簡報／動圖預設 400 圖片／600 情境）將卡包自動拆分為多個編號卡包。
  * @param {object} pack
  * @param {{maxAnswers?: number, maxQuestions?: number, baseLabel?: string, numberSingle?: boolean}} [options]
  * @returns {{index: number, partNumber: string, label: string, pack: object}[]}
  */
 export function splitPack(pack, {
-  maxAnswers = MAX_ANSWERS_PER_PACK,
-  maxQuestions = MAX_QUESTIONS_PER_PACK,
+  maxAnswers,
+  maxQuestions,
   baseLabel,
   numberSingle = true,
 } = {}) {
-  const safeMaxA = Math.max(1, Math.floor(maxAnswers));
-  const safeMaxQ = Math.max(1, Math.floor(maxQuestions));
   const imageMode = isMediaPack(pack);
+  const defaultMaxA = imageMode ? MAX_IMAGE_ANSWERS_PER_PACK : MAX_ANSWERS_PER_PACK;
+  const defaultMaxQ = imageMode ? MAX_IMAGE_QUESTIONS_PER_PACK : MAX_QUESTIONS_PER_PACK;
+  const safeMaxA = Math.max(1, Math.floor(maxAnswers ?? defaultMaxA));
+  const safeMaxQ = Math.max(1, Math.floor(maxQuestions ?? defaultMaxQ));
   const mode = normalizePackMode(pack.mode);
   const answers = imageMode ? [] : (pack.answers ?? []);
   const questions = imageMode ? [] : (pack.questions ?? []);

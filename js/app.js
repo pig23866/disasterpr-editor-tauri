@@ -36,6 +36,8 @@ import {
   questionBlankCount,
   MAX_ANSWERS_PER_PACK,
   MAX_QUESTIONS_PER_PACK,
+  MAX_IMAGE_ANSWERS_PER_PACK,
+  MAX_IMAGE_QUESTIONS_PER_PACK,
   importItemsWithReport,
   splitPack,
   packToHtmlPreview,
@@ -2680,12 +2682,12 @@ function updateExportText() {
   const imageMode = isMediaPack(state.pack);
   const modeShort = packModeShortLabel(state.pack.mode);
   const overLimit = imageMode
-    ? ((state.pack.imageAnswers?.length ?? 0) > MAX_ANSWERS_PER_PACK || (state.pack.imageQuestions?.length ?? 0) > MAX_QUESTIONS_PER_PACK)
+    ? ((state.pack.imageAnswers?.length ?? 0) > MAX_IMAGE_ANSWERS_PER_PACK || (state.pack.imageQuestions?.length ?? 0) > MAX_IMAGE_QUESTIONS_PER_PACK)
     : (state.pack.answers.length > MAX_ANSWERS_PER_PACK || state.pack.questions.length > MAX_QUESTIONS_PER_PACK);
   const limitNotice = $('export-limit-notice');
   if (overLimit && mode === 'single') {
     limitNotice.textContent = imageMode
-      ? `提醒：此${modeShort}卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 情境／${MAX_ANSWERS_PER_PACK} 圖片），建議切換至「自動分包」匯出。`
+      ? `提醒：此${modeShort}卡包超過單包上限（${MAX_IMAGE_ANSWERS_PER_PACK} 圖片／${MAX_IMAGE_QUESTIONS_PER_PACK} 情境），建議切換至「自動分包」匯出。`
       : `提醒：此卡包超過單包上限（${MAX_QUESTIONS_PER_PACK} 題／${MAX_ANSWERS_PER_PACK} 答），建議切換至「自動分包」匯出。`;
     limitNotice.hidden = false;
   } else {
@@ -2697,7 +2699,7 @@ function updateExportText() {
   } else if (mode === 'chunks') {
     const chunks = splitPack(state.pack);
     $('export-chunks-summary').textContent = imageMode
-      ? `依單包上限（${MAX_ANSWERS_PER_PACK} 張圖片／${MAX_QUESTIONS_PER_PACK} 張情境）共拆分為 ${chunks.length} 個編號${modeShort}卡包，可逐一點擊複製或一次下載全部檔案：`
+      ? `依單包上限（${MAX_IMAGE_ANSWERS_PER_PACK} 張圖片／${MAX_IMAGE_QUESTIONS_PER_PACK} 張情境）共拆分為 ${chunks.length} 個編號${modeShort}卡包，可逐一點擊複製或一次下載全部檔案：`
       : `依單包上限（${MAX_ANSWERS_PER_PACK} 個答案／${MAX_QUESTIONS_PER_PACK} 個題目）共拆分為 ${chunks.length} 個編號卡包，可逐一點擊複製或一次下載全部檔案：`;
     $('export-chunks-list').replaceChildren(...chunks.map((chunk) => {
       const copyBtn = el('button', {

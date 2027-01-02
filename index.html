@@ -480,7 +480,7 @@
       <fieldset class="style-choice">
         <legend>匯出方式</legend>
         <label><input type="radio" name="export-mode" value="single" checked> 單一卡包 JSON</label>
-        <label><input type="radio" name="export-mode" value="chunks"> 自動分包（600 答案／400 題目上限）</label>
+        <label><input type="radio" name="export-mode" value="chunks"> 自動分包</label>
         <label><input type="radio" name="export-mode" value="html"> HTML 預覽網頁</label>
       </fieldset>
       <p class="hint notice-inline" id="export-limit-notice" hidden></p>
@@ -504,7 +504,7 @@
         </div>
       </div>
 
-      <!-- 模式 2：自動分包（上限 600 答 / 400 題） -->
+      <!-- 模式 2：自動分包（經典 600 答 / 400 題；簡報與動圖 400 圖 / 600 情境） -->
       <div id="export-chunks-panel" class="dialog-section" hidden>
         <p class="hint" id="export-chunks-summary"></p>
         <ul class="chunk-list" id="export-chunks-list"></ul>
