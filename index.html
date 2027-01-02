@@ -116,6 +116,7 @@
       </dl>
       <div class="pack-actions">
         <a id="btn-workshop-page" class="button" target="_blank" rel="noopener" hidden title="開啟 Steam 工作坊卡包頁面">🌐 工作坊頁面</a>
+        <div class="meta-workshop-sources" id="pack-workshop-sources" hidden></div>
         <button type="button" id="btn-workshop-update" hidden title="從本機 Steam 工作坊重新讀取並更新此卡包">↻ 更新工作坊</button>
         <button type="button" id="btn-workshop-restore" hidden title="復原成最初複製的工作坊原始版本">↺ 復原原始版本</button>
         <button type="button" id="btn-pick">從其他卡包匯入</button>
@@ -736,6 +737,7 @@
         <input id="origin-detail" type="text" autocomplete="off" placeholder="例如：檔案名稱、原作者、網址">
       </div>
       <p class="hint" id="origin-info" hidden></p>
+      <div class="origin-workshop-links" id="origin-workshop-links" hidden></div>
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button value="close">取消</button>
@@ -1035,6 +1037,19 @@
         <button type="button" id="consent-once">僅這次允許</button>
         <button type="button" id="consent-allow" class="primary">允許</button>
         <button type="button" id="consent-web-ack" class="primary" hidden>我已閱讀並同意</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 應用程式內建確認視窗（避免原生 confirm 誤觸） -->
+  <dialog id="dlg-confirm" class="confirm-dialog" aria-labelledby="dlg-confirm-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-confirm-title">確認操作</h2>
+      <p class="confirm-message" id="dlg-confirm-message"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="confirm-cancel">取消</button>
+        <button type="button" id="confirm-ok" class="primary">確定</button>
       </div>
     </form>
   </dialog>

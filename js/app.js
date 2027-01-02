@@ -72,6 +72,7 @@ import {
   normalizeOrigin,
   setOrigin,
   describeOrigin,
+  getWorkshopRefs,
   serializeLibrary,
   parseLibrary,
 } from './library.js';
@@ -1141,13 +1142,47 @@ function renderMeta() {
   const origin = describeOrigin(state.entry.origin);
   $('pack-origin').textContent = origin;
   $('pack-origin').title = `${origin}\n按一下修改來源`;
+  const wsRefs = getWorkshopRefs(state.entry.origin);
   const isWorkshop = state.entry.origin?.type === OriginType.WORKSHOP;
-  const wsUrl = isWorkshop ? workshopPageUrl(state.entry.origin.ref) : null;
+  const directWsUrl = isWorkshop ? workshopPageUrl(state.entry.origin.ref) : null;
   const wsPageBtn = $('btn-workshop-page');
-  wsPageBtn.hidden = !wsUrl;
-  wsPageBtn.href = wsUrl ?? '#';
-  $('btn-workshop-update').hidden = !(desktop && wsUrl);
-  $('btn-workshop-restore').hidden = !(isWorkshop && (state.entry.workshopSnapshot?.pack || (desktop && wsUrl)));
+  const wsSourcesEl = $('pack-workshop-sources');
+  if (wsRefs.length === 1) {
+    wsPageBtn.hidden = false;
+    wsPageBtn.href = workshopPageUrl(wsRefs[0].id) ?? '#';
+    wsPageBtn.title = wsRefs[0].label
+      ? `開啟 Steam 工作坊「${wsRefs[0].label}」頁面`
+      : '開啟 Steam 工作坊卡包頁面';
+    if (wsSourcesEl) {
+      wsSourcesEl.hidden = true;
+      wsSourcesEl.replaceChildren();
+    }
+  } else if (wsRefs.length > 1) {
+    wsPageBtn.hidden = true;
+    wsPageBtn.href = '#';
+    if (wsSourcesEl) {
+      wsSourcesEl.replaceChildren(
+        ...wsRefs.map((ref) => el('a', {
+          class: 'button workshop-source-chip',
+          href: workshopPageUrl(ref.id) ?? '#',
+          target: '_blank',
+          rel: 'noopener',
+          title: `開啟 Steam 工作坊「${ref.label || ref.id}」頁面`,
+          textContent: `🌐 ${ref.label || `工作坊 #${ref.id}`}`,
+        })),
+      );
+      wsSourcesEl.hidden = false;
+    }
+  } else {
+    wsPageBtn.hidden = true;
+    wsPageBtn.href = '#';
+    if (wsSourcesEl) {
+      wsSourcesEl.hidden = true;
+      wsSourcesEl.replaceChildren();
+    }
+  }
+  $('btn-workshop-update').hidden = !(desktop && directWsUrl);
+  $('btn-workshop-restore').hidden = !(isWorkshop && (state.entry.workshopSnapshot?.pack || (desktop && directWsUrl)));
   applyPackModeUI();
 }
 
@@ -1165,9 +1200,31 @@ function openOrigin() {
   const info = [];
   if (origin.at) info.push(`記錄於 ${formatTime(origin.at)}`);
   if (origin.edited) info.push('曾手動修改');
-  if (origin.ref && origin.type === OriginType.WORKSHOP) info.push(`連結到工作坊物品 ${origin.ref}（改變類型後會解除連結）`);
+  if (origin.ref && origin.type === OriginType.WORKSHOP) info.push(`連結到工作坊物品 ${origin.ref}（改變類型後會解除直接連結，但仍保留原始來源網址）`);
   $('origin-info').textContent = info.join('・');
   $('origin-info').hidden = !info.length;
+  const wsLinksWrap = $('origin-workshop-links');
+  const wsRefs = getWorkshopRefs(origin);
+  if (wsLinksWrap) {
+    if (wsRefs.length) {
+      wsLinksWrap.replaceChildren(
+        el('strong', { textContent: '原始 Steam 工作坊來源' }),
+        el('div', { class: 'origin-workshop-links-list' },
+          ...wsRefs.map((ref) => el('a', {
+            class: 'button workshop-source-chip',
+            href: workshopPageUrl(ref.id) ?? '#',
+            target: '_blank',
+            rel: 'noopener',
+            textContent: `🌐 ${ref.label || `工作坊 #${ref.id}`}`,
+          })),
+        ),
+      );
+      wsLinksWrap.hidden = false;
+    } else {
+      wsLinksWrap.hidden = true;
+      wsLinksWrap.replaceChildren();
+    }
+  }
   $('dlg-origin').showModal();
   $('origin-detail').focus();
 }
@@ -2790,7 +2847,9 @@ async function downloadExportChunks(ext = 'txt') {
 }
 
 function downloadExportHtml() {
-  const html = packToHtmlPreview(state.pack);
+  const html = packToHtmlPreview(state.pack, {
+    workshopRefs: getWorkshopRefs(state.entry.origin),
+  });
   triggerBlobDownload(html, 'text/html;charset=utf-8', `${safeFilename(state.pack.label)}.html`);
   toast('已匯出 HTML 卡牌庫預覽檔案');
 }
@@ -5989,9 +6048,62 @@ async function openAppSettingsDialog() {
   $('dlg-app-settings').showModal();
 }
 
+/**
+ * 內建確認視窗（預設焦點放在「取消」，避免原生 confirm 誤觸或畫面不同步）。
+ * @returns {Promise<boolean>}
+ */
+function appConfirm(message, {
+  title = '確認操作',
+  confirmText = '確定',
+  cancelText = '取消',
+  danger = false,
+} = {}) {
+  const dlg = $('dlg-confirm');
+  if (!dlg) return Promise.resolve(confirm(message));
+  $('dlg-confirm-title').textContent = title;
+  $('dlg-confirm-message').textContent = message;
+  const okBtn = $('confirm-ok');
+  const cancelBtn = $('confirm-cancel');
+  okBtn.textContent = confirmText;
+  cancelBtn.textContent = cancelText;
+  okBtn.classList.toggle('danger', danger);
+  okBtn.classList.toggle('primary', !danger);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (dlg.open) dlg.close();
+      resolve(accepted);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDlgCancel = (e) => {
+      e.preventDefault();
+      finish(false);
+    };
+    const onClose = () => {
+      if (!settled) finish(false);
+    };
+    const cleanup = () => {
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      dlg.removeEventListener('cancel', onDlgCancel);
+      dlg.removeEventListener('close', onClose);
+    };
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    dlg.addEventListener('cancel', onDlgCancel);
+    dlg.addEventListener('close', onClose);
+    if (!dlg.open) dlg.showModal();
+    cancelBtn.focus();
+  });
+}
+
 async function clearAllAppData() {
-  const confirmed = confirm(
-    '確定要清空編輯器內的所有內容嗎？\n\n' +
+  const confirmed = await appConfirm(
     '將會清除：\n' +
     '・所有卡包（經典／簡報／動圖）\n' +
     '・遊戲設定檔欄位對應\n' +
@@ -5999,6 +6111,12 @@ async function clearAllAppData() {
     '・介面偏好與授權狀態\n\n' +
     '不會修改或刪除你電腦中真實的遊戲設定檔（settings.json）或 Steam 工作坊原檔。\n' +
     '此操作無法復原，確定要繼續嗎？',
+    {
+      title: '⚠ 清空編輯器所有內容',
+      confirmText: '確認清空',
+      cancelText: '取消',
+      danger: true,
+    },
   );
   if (!confirmed) return;
 
@@ -6081,7 +6199,16 @@ async function restoreBackupFile(file) {
     : 'merge';
 
   if (mode === 'replace') {
-    if (!confirm(`確定要以備份檔覆蓋目前所有資料嗎？\n\n備份內含 ${parsed.library.entries.length} 個卡包。目前未備份的卡包與試玩紀錄將被取代。`)) {
+    const confirmed = await appConfirm(
+      `備份內含 ${parsed.library.entries.length} 個卡包。\n目前未備份的卡包與試玩紀錄將被完全取代，確定要繼續嗎？`,
+      {
+        title: '⚠ 覆蓋還原備份',
+        confirmText: '確認覆蓋',
+        cancelText: '取消',
+        danger: true,
+      },
+    );
+    if (!confirmed) {
       return;
     }
     state.library = parsed.library;
@@ -6118,6 +6245,7 @@ async function restoreBackupFile(file) {
     addPack(state.library, entry.pack, {
       importedStyle: entry.importedStyle,
       origin: entry.origin,
+      workshopSnapshot: entry.workshopSnapshot ?? null,
     });
     addedPacks++;
   }

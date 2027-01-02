@@ -622,6 +622,42 @@ dialog.consent-dialog {
 .danger-zone .hint {
   color: var(--error);
 }
+.meta-workshop-sources {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.workshop-source-chip {
+  font-size: 0.84rem;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+}
+.origin-workshop-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+.origin-workshop-links-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+dialog.confirm-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+.confirm-message {
+  margin: 0;
+  white-space: pre-line;
+  line-height: 1.6;
+  font-size: 0.94rem;
+}
 .workshop-agree-row {
   display: flex;
   align-items: flex-start;

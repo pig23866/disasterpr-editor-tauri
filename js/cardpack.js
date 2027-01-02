@@ -1612,9 +1612,10 @@ function escapeHtml(str) {
 /**
  * 將卡包輸出為可獨立瀏覽與搜尋的 HTML 預覽檔案內容（支援文字卡與圖片卡）。
  * @param {object} pack
+ * @param {{workshopRefs?: {id: string, label?: string}[]}} [options]
  * @returns {string}
  */
-export function packToHtmlPreview(pack) {
+export function packToHtmlPreview(pack, { workshopRefs = [] } = {}) {
   const title = (pack.label ?? '').trim() || '未命名卡包';
   const escapedTitle = escapeHtml(title);
   const imageMode = isMediaPack(pack);
@@ -1627,6 +1628,15 @@ export function packToHtmlPreview(pack) {
   const statsParts = imageMode
     ? [modeTitle, `情境卡 ${imageQuestions.length} 張`, `圖片卡 ${imageAnswers.length} 張`]
     : [modeTitle, `題目卡 ${questions.length} 張`, `答案卡 ${answers.length} 張`];
+  const validSources = (Array.isArray(workshopRefs) ? workshopRefs : [])
+    .filter((r) => r && /^\d+$/.test(String(r.id ?? '').trim()));
+  const sourcesHtml = validSources.length
+    ? `\n    <div class="sources">原始工作坊來源：${validSources.map((r) => {
+        const id = String(r.id).trim();
+        const label = escapeHtml((r.label ?? '').trim() || `工作坊 #${id}`);
+        return `<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=${id}" target="_blank" rel="noopener">🌐 ${label}</a>`;
+      }).join(' ')}</div>`
+    : '';
 
   const questionCards = questions.map((q, idx) => {
     const segA = escapeHtml(q.segmentA);
@@ -1711,7 +1721,10 @@ ${imgAnswerCards}
     body { font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; background: #eaf3f2; color: #0d3642; padding: 24px 16px 48px; max-width: 1200px; margin: 0 auto; line-height: 1.5; }
     header { text-align: center; margin-bottom: 28px; }
     h1 { color: #1e7f7a; margin: 0 0 8px; font-size: 2rem; }
-    .stats { color: #4f7c86; font-weight: 600; margin-bottom: 16px; }
+    .stats { color: #4f7c86; font-weight: 600; margin-bottom: 10px; }
+    .sources { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; align-items: center; margin-bottom: 16px; font-size: 13px; color: #4f7c86; }
+    .sources a { color: #1e7f7a; background: #ffffff; border: 1px solid #b8d4d9; border-radius: 999px; padding: 3px 10px; text-decoration: none; font-weight: 700; }
+    .sources a:hover { border-color: #1e7f7a; background: #dff1ef; }
     .search-wrap { max-width: 460px; margin: 0 auto; }
     .search-wrap input { width: 100%; padding: 10px 16px; border: 2px solid #b8d4d9; border-radius: 999px; font-size: 15px; outline: none; }
     .search-wrap input:focus { border-color: #1e7f7a; }
@@ -1732,7 +1745,7 @@ ${imgAnswerCards}
 <body>
   <header>
     <h1>${escapedTitle}</h1>
-    <div class="stats">${statsParts.join(' ・ ')}</div>
+    <div class="stats">${statsParts.join(' ・ ')}</div>${sourcesHtml}
     <div class="search-wrap">
       <input type="search" id="q" placeholder="搜尋題目、答案、情境或圖片網址…" oninput="filterCards(this.value)">
     </div>

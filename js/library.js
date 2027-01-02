@@ -55,15 +55,65 @@ export const ORIGIN_LABELS = Object.freeze({
 /** 說明文字長度上限 */
 export const ORIGIN_DETAIL_MAX = 500;
 
+/** 正規化工作坊原始來源陣列（僅保留數字物品 ID，依 id 去重） */
+function normalizeWorkshopRefs(raw, fallbackOrigin = null) {
+  const map = new Map();
+  const push = (id, label) => {
+    const cleanId = typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
+    if (!/^\d+$/.test(cleanId)) return;
+    const cleanLabel = typeof label === 'string' ? label.trim().slice(0, 120) : '';
+    if (!map.has(cleanId)) {
+      map.set(cleanId, { id: cleanId, label: cleanLabel });
+    } else if (!map.get(cleanId).label && cleanLabel) {
+      map.get(cleanId).label = cleanLabel;
+    }
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object') push(item.id, item.label);
+    }
+  }
+  if (fallbackOrigin && fallbackOrigin.type === OriginType.WORKSHOP) {
+    push(fallbackOrigin.ref, fallbackOrigin.detail);
+  }
+  return [...map.values()];
+}
+
+/** 取得卡包來源中所有保留的 Steam 工作坊原始連結資訊 */
+export function getWorkshopRefs(origin) {
+  if (!origin || typeof origin !== 'object') return [];
+  return normalizeWorkshopRefs(origin.workshopRefs, origin);
+}
+
+/** 從多個卡包項目彙整並去重所有 Steam 工作坊原始連結資訊 */
+export function collectWorkshopRefs(entries) {
+  const map = new Map();
+  for (const entry of entries ?? []) {
+    if (!entry) continue;
+    const refs = getWorkshopRefs(entry.origin);
+    for (const r of refs) {
+      const label = r.label || (entry.pack?.label ?? '').trim();
+      if (!map.has(r.id)) {
+        map.set(r.id, { id: r.id, label: label.slice(0, 120) });
+      } else if (!map.get(r.id).label && label) {
+        map.get(r.id).label = label.slice(0, 120);
+      }
+    }
+  }
+  return [...map.values()];
+}
+
 /**
  * 建立來源記錄。
  * @param {string} type OriginType
  * @param {string} [detail] 說明，例如檔案名稱、來源卡包名稱
- * @param {{at?: number, ref?: string}} [options] ref：機器可讀的來源識別（例如工作坊物品 ID）
+ * @param {{at?: number, ref?: string, workshopRefs?: {id: string, label?: string}[]}} [options]
  */
-export function createOrigin(type, detail = '', { at = Date.now(), ref } = {}) {
+export function createOrigin(type, detail = '', { at = Date.now(), ref, workshopRefs } = {}) {
   const origin = { type, detail: String(detail ?? '').slice(0, ORIGIN_DETAIL_MAX), at };
   if (ref !== undefined && ref !== null && ref !== '') origin.ref = String(ref);
+  const refs = normalizeWorkshopRefs(workshopRefs, origin);
+  if (refs.length) origin.workshopRefs = refs;
   return origin;
 }
 
@@ -75,13 +125,14 @@ export function normalizeOrigin(raw) {
   const origin = createOrigin(raw.type, typeof raw.detail === 'string' ? raw.detail : '', {
     at: typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : null,
     ref: typeof raw.ref === 'string' ? raw.ref : undefined,
+    workshopRefs: raw.workshopRefs,
   });
   if (raw.edited === true) origin.edited = true;
   return origin;
 }
 
 /**
- * 手動修改來源。類型改變時清除 ref（不再指向原本的來源）；記錄時間保留。
+ * 手動修改來源。類型改變時清除直接 ref，但保留既有的原始工作坊出處連結（workshopRefs）。
  */
 export function setOrigin(entry, { type, detail }) {
   if (!Object.hasOwn(ORIGIN_LABELS, type)) throw new CardPackError(`未知的來源類型：${type}`);
@@ -89,6 +140,7 @@ export function setOrigin(entry, { type, detail }) {
   const origin = createOrigin(type, detail ?? '', {
     at: prev.at ?? Date.now(),
     ref: type === prev.type ? prev.ref : undefined,
+    workshopRefs: prev.workshopRefs,
   });
   origin.edited = true;
   entry.origin = origin;
@@ -196,7 +248,9 @@ export function duplicateEntry(library, id, suffix = '（副本）') {
   pack.createdAt = nowTimestamp();
   return addPack(library, pack, {
     importedStyle: source.importedStyle,
-    origin: createOrigin(OriginType.DUPLICATE, `「${source.pack.label || '未命名卡包'}」`),
+    origin: createOrigin(OriginType.DUPLICATE, `「${source.pack.label || '未命名卡包'}」`, {
+      workshopRefs: getWorkshopRefs(source.origin),
+    }),
     index: library.entries.indexOf(source) + 1,
   });
 }
@@ -219,7 +273,11 @@ export function mergeEntries(library, ids, { label, removeSources = false } = {}
   const firstIndex = Math.min(...sources.map((e) => library.entries.indexOf(e)));
   const entry = addPack(library, pack, {
     importedStyle: styles.size === 1 ? [...styles][0] : null,
-    origin: createOrigin(OriginType.MERGE, sources.map((e) => `「${e.pack.label || '未命名卡包'}」`).join('、')),
+    origin: createOrigin(
+      OriginType.MERGE,
+      sources.map((e) => `「${e.pack.label || '未命名卡包'}」`).join('、'),
+      { workshopRefs: collectWorkshopRefs(sources) },
+    ),
     index: firstIndex + 1,
   });
   const removed = removeSources
