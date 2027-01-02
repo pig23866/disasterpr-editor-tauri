@@ -1023,29 +1023,42 @@ input[type="color"] {
 
 /* ---------- 填空派對：單人試玩模式（簡化白板＋雙排手牌） ---------- */
 
+body.is-game-view {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body.is-game-view .topbar {
+  flex: 0 0 auto;
+}
 .game-view {
-  min-height: calc(100vh - 64px);
+  flex: 1 1 0;
+  min-height: 0;
   background:
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 128px),
     linear-gradient(180deg, #5d6a87 0%, #4b5670 100%);
-  padding: 16px 20px 0;
+  padding: 12px 20px 14px;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 .game-stage {
   width: 100%;
   max-width: 1220px;
   margin: 0 auto;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 
 /* 角落極簡工具列 */
 .game-hud {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1243,12 +1256,12 @@ input[type="color"] {
   width: 100%;
   max-width: 1060px;
   margin: 0 auto;
-  flex: 1 1 auto;
-  min-height: 260px;
+  flex: 1 1 0;
+  min-height: 120px;
   background: #eaf3f2;
   border: 7px solid #8eb8b8;
   border-radius: 26px;
-  padding: 18px 30px 26px;
+  padding: 14px 26px 20px;
   box-shadow: 0 12px 30px rgba(15, 25, 42, 0.34), inset 0 2px 0 rgba(255, 255, 255, 0.75);
   display: flex;
   flex-direction: column;
@@ -1502,7 +1515,7 @@ input[type="color"] {
 }
 .game-reverse-img-frame img {
   max-width: 100%;
-  max-height: 240px;
+  max-height: min(240px, 26dvh);
   object-fit: contain;
   border-radius: 10px;
   display: block;
@@ -1616,16 +1629,17 @@ input[type="color"] {
 
 /* 底部雙排手牌（5 + 6，無重疊，第一排在第二排上方） */
 .game-hand-stage {
+  flex: 0 0 auto;
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding-top: 4px;
-  padding-bottom: 18px;
+  padding-top: 2px;
+  padding-bottom: 4px;
 }
 .game-hand {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
 }
 .game-hand-row {
@@ -1657,9 +1671,9 @@ input[type="color"] {
   background: #21968f;
   border: 3px solid #f0c94d;
   color: #ffffff;
-  min-height: 92px;
-  max-height: 120px;
-  padding: 12px;
+  min-height: clamp(72px, 10.5dvh, 92px);
+  max-height: clamp(86px, 13.5dvh, 116px);
+  padding: clamp(8px, 1.2dvh, 12px);
   border-radius: 16px;
   font-weight: 900;
   font-size: 1.05rem;
@@ -1965,7 +1979,7 @@ input[type="color"] {
 }
 .game-slot.game-image-slot {
   min-width: 200px;
-  min-height: 150px;
+  min-height: min(150px, 18dvh);
   padding: 10px;
   border-radius: 16px;
   max-width: 380px;
@@ -1973,7 +1987,7 @@ input[type="color"] {
 }
 .game-slot.game-image-slot img {
   max-width: 100%;
-  max-height: 260px;
+  max-height: min(260px, 28dvh);
   object-fit: contain;
   border-radius: 10px;
 }
