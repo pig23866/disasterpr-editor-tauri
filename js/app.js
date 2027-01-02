@@ -2453,7 +2453,7 @@ async function readFileToTextarea(file) {
   const text = await file.text().catch(() => null);
   if (text !== null && isSettingsText(text)) {
     $('dlg-import').close();
-    loadSettingsText(text, file.name);
+    await loadSettingsText(text, file.name);
     return;
   }
   try {
@@ -2600,11 +2600,11 @@ function parsePackInput(text) {
   return parsePack(text);
 }
 
-function confirmImport() {
+async function confirmImport() {
   const text = $('import-text').value;
   if (isSettingsText(text)) {
     $('dlg-import').close();
-    loadSettingsText(text, 'settings.json');
+    await loadSettingsText(text, 'settings.json');
     return;
   }
   let result;
@@ -2658,7 +2658,7 @@ async function importFiles(files) {
         const text = await file.text();
         if (isSettingsText(text)) {
           $('dlg-import').close();
-          loadSettingsText(text, file.name);
+          await loadSettingsText(text, file.name);
           continue;
         }
         const parsed = parsePackInput(text).pack;
@@ -2689,7 +2689,12 @@ async function importFiles(files) {
     return;
   }
 
-  change(list.length > 1 ? `匯入 ${list.length} 個檔案` : `匯入「${list[0].name}」`);
+  let recordedChange = false;
+  const recordImportChange = () => {
+    if (recordedChange) return;
+    change(list.length > 1 ? `匯入 ${list.length} 個檔案` : `匯入「${list[0].name}」`);
+    recordedChange = true;
+  };
   const ok = [];
   const failed = [];
   const extra = [];
@@ -2698,10 +2703,11 @@ async function importFiles(files) {
       const text = await file.text();
       if (isSettingsText(text)) {
         if ($('dlg-import').open) $('dlg-import').close();
-        loadSettingsText(text, file.name);
+        await loadSettingsText(text, file.name);
         continue;
       }
       const result = parsePackInput(text);
+      recordImportChange();
       ok.push(addImported(result, file.name));
       extra.push(...result.notices.map((n) => `${file.name}：${n}`));
     } catch (err) {
@@ -3846,9 +3852,10 @@ async function multiRun(action) {
 }
 
 function downloadMulti() {
-  multiRun((out) => {
+  multiRun(async (out) => {
     if (desktop && out.kind === 'settings') {
-      desktopSave(out.text, { saveAs: !state.settings?.filePath }).then((ok) => ok && $('dlg-multi').close());
+      const ok = await desktopSave(out.text, { saveAs: !state.settings?.filePath });
+      if (ok) $('dlg-multi').close();
       return;
     }
     downloadText(out.text, out.fileName);
@@ -4481,7 +4488,7 @@ function confirmWorkshopCopy() {
   $('dlg-workshop').close();
   change(`複製工作坊卡包「${item.info.title || '未命名'}」`);
   dropPristinePlaceholder();
-  const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
+  const detail = `「${item.info.title || '未命名'}」`;
   const packsToAdd = splitHybridPack(result.pack);
   const lines = [];
   for (const p of packsToAdd) {
@@ -4509,6 +4516,19 @@ function confirmWorkshopCopy() {
 async function desktopSave(text, { saveAs = false } = {}) {
   if (!desktop || !state.settings) return false;
   const { filePath, fileName, mtimeMs } = state.settings;
+  if (!saveAs && filePath) {
+    const confirmed = await appConfirm(
+      `${filePath}\n\n` +
+      '只會更新卡包相關欄位，遊戲的其他設定、統計與工作坊狀態會自動保留最新內容，並先自動備份原檔。\n\n' +
+      '請先關閉遊戲：遊戲執行中可能不會重新讀取，或是在關閉遊戲時把檔案寫回去。',
+      {
+        title: '儲存遊戲設定檔',
+        confirmText: '儲存',
+        cancelText: '取消',
+      },
+    );
+    if (!confirmed) return false;
+  }
   let result;
   try {
     result = saveAs || !filePath
@@ -6081,11 +6101,19 @@ async function openAppSettingsDialog() {
   $('dlg-app-settings').showModal();
 }
 
+let confirmQueue = Promise.resolve();
+
 /**
- * 內建確認視窗（預設焦點放在「取消」，避免原生 confirm 誤觸或畫面不同步）。
+ * 內建確認視窗（預設焦點放在「取消」，並以佇列串列化避免重複開啟時事件衝突）。
  * @returns {Promise<boolean>}
  */
-function appConfirm(message, {
+function appConfirm(message, options = {}) {
+  const next = confirmQueue.then(() => showAppConfirmModal(message, options));
+  confirmQueue = next.catch(() => {});
+  return next;
+}
+
+function showAppConfirmModal(message, {
   title = '確認操作',
   confirmText = '確定',
   cancelText = '取消',
@@ -6350,10 +6378,10 @@ async function init() {
       e.target.value = '';
     });
   }
-  $('settings-load-text').addEventListener('click', () => {
+  $('settings-load-text').addEventListener('click', async () => {
     const text = $('settings-text').value;
     if (!text.trim()) return showError($('settings-load-error'), '請先貼上設定檔內容');
-    loadSettingsText(text, 'settings.json');
+    await loadSettingsText(text, 'settings.json');
   });
   $('settings-text').addEventListener('input', () => showError($('settings-load-error'), null));
   $('slot-list').addEventListener('change', onSlotChange);

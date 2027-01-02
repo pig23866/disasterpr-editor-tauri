@@ -657,6 +657,16 @@ dialog.confirm-dialog {
   white-space: pre-line;
   line-height: 1.6;
   font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+dialog.confirm-dialog button.danger {
+  background: var(--error);
+  border-color: var(--error);
+  color: #ffffff;
+  font-weight: 700;
+}
+dialog.confirm-dialog button.danger:hover {
+  filter: brightness(1.08);
 }
 .workshop-agree-row {
   display: flex;

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 #[allow(unused_imports)]
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::DialogExt;
 #[allow(unused_imports)]
 use tauri_plugin_opener::OpenerExt;
 
@@ -559,39 +559,7 @@ fn desktop_save(
             return Err("設定檔路徑不正確".into());
         }
 
-        let exists = path.is_file();
         let bdir = backup_dir(&app)?;
-        let mut detail = format!("{file}\n\n");
-        if exists {
-            detail.push_str("只會更新卡包相關欄位，遊戲的其他設定、統計與工作坊狀態會自動保留最新內容。\n\n");
-        } else {
-            detail.push_str("這個位置目前沒有檔案，將會建立新的設定檔。\n\n");
-        }
-        detail.push_str("請先關閉遊戲：遊戲執行中可能不會重新讀取，或是在關閉遊戲時把檔案寫回去。");
-        if exists {
-            detail.push_str(&format!("\n原本的檔案會先備份到：{}", bdir.display()));
-        }
-
-        let confirmed = app
-            .dialog()
-            .message(detail)
-            .title("儲存設定檔")
-            .kind(MessageDialogKind::Info)
-            .buttons(MessageDialogButtons::OkCancelCustom("儲存".into(), "取消".into()))
-            .blocking_show();
-
-        if !confirmed {
-            return Ok(SavedFileResult {
-                saved: false,
-                path: String::new(),
-                name: String::new(),
-                mtime_ms: 0.0,
-                backup_path: None,
-                merged: false,
-                text: None,
-            });
-        }
-
         let res = write_settings_file(&path, &text, Some(&bdir), DEFAULT_KEEP_BACKUPS)?;
         if let Ok(mut allowed) = state.allowed_files.lock() {
             allowed.insert(path);
