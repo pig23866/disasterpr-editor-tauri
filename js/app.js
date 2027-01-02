@@ -1167,8 +1167,8 @@ function renderMeta() {
           href: workshopPageUrl(ref.id) ?? '#',
           target: '_blank',
           rel: 'noopener',
-          title: `開啟 Steam 工作坊「${ref.label || ref.id}」頁面`,
-          textContent: `🌐 ${ref.label || `工作坊 #${ref.id}`}`,
+          title: `開啟 Steam 工作坊「${ref.label || 'Steam 工作坊'}」頁面`,
+          textContent: `🌐 ${ref.label || 'Steam 工作坊'}`,
         })),
       );
       wsSourcesEl.hidden = false;
@@ -1215,7 +1215,7 @@ function openOrigin() {
             href: workshopPageUrl(ref.id) ?? '#',
             target: '_blank',
             rel: 'noopener',
-            textContent: `🌐 ${ref.label || `工作坊 #${ref.id}`}`,
+            textContent: `🌐 ${ref.label || 'Steam 工作坊'}`,
           })),
         ),
       );
@@ -1415,7 +1415,7 @@ function summarizePackDiff(diff) {
   return parts.join('、') || '內容相同';
 }
 
-function applyWorkshopUpdateFromItem(entry, item, result) {
+async function applyWorkshopUpdateFromItem(entry, item, result) {
   const candidates = splitHybridPack(result.pack);
   const nextPack = candidates.find((p) => normalizePackMode(p.mode) === normalizePackMode(entry.pack.mode)) ?? candidates[0];
   if (!nextPack) {
@@ -1430,7 +1430,10 @@ function applyWorkshopUpdateFromItem(entry, item, result) {
     return;
   }
   const summary = summarizePackDiff(diff);
-  if (!confirm(`確定要以本機 Steam 工作坊內容更新「${packDisplayName(entry.pack)}」嗎？\n\n變更內容：${summary}\n\n（更新前的內容可透過「復原」按鈕救回）`)) {
+  if (!await appConfirm(
+    `確定要以本機 Steam 工作坊內容更新「${packDisplayName(entry.pack)}」嗎？\n\n變更內容：${summary}\n\n（更新前的內容可透過「復原」按鈕救回）`,
+    { title: '更新工作坊卡包', confirmText: '確認更新' },
+  )) {
     return;
   }
   change(`更新工作坊卡包「${packDisplayName(entry.pack)}」`);
@@ -1461,7 +1464,7 @@ async function updateCurrentWorkshopPack() {
       return;
     }
     const converted = workshopToPack(item.data);
-    applyWorkshopUpdateFromItem(entry, item, converted);
+    await applyWorkshopUpdateFromItem(entry, item, converted);
   } catch (err) {
     toast(`更新工作坊卡包失敗：${cleanIpcError(err)}`);
   } finally {
@@ -1501,7 +1504,10 @@ async function restoreCurrentWorkshopPack() {
       return;
     }
     const summary = summarizePackDiff(diff);
-    if (!confirm(`確定要將「${packDisplayName(entry.pack)}」復原為工作坊原始版本嗎？\n\n變更內容：${summary}\n\n（目前的修改可透過「復原」按鈕救回）`)) {
+    if (!await appConfirm(
+      `確定要將「${packDisplayName(entry.pack)}」復原為工作坊原始版本嗎？\n\n變更內容：${summary}\n\n（目前的修改可透過「復原」按鈕救回）`,
+      { title: '⚠ 復原工作坊原始版本', confirmText: '確認復原', danger: true },
+    )) {
       return;
     }
     change(`復原工作坊原始版本「${packDisplayName(entry.pack)}」`);
@@ -1526,14 +1532,17 @@ function duplicateCurrentPack() {
   toast(`已複製為「${packDisplayName(state.pack)}」`);
 }
 
-function deleteCurrentPack() {
+async function deleteCurrentPack() {
   const { entry } = state;
   const name = packDisplayName(entry.pack);
   const slotNote = slotLabelsOf(entry.id).length
     ? `\n此卡包對應${slotLabelsOf(entry.id).join('、')}，刪除後下載設定檔時，該欄位會保留設定檔原本的內容。`
     : '';
   if ((packHasContent(entry.pack) || slotNote) &&
-      !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）${slotNote}`)) return;
+      !await appConfirm(
+        `確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）${slotNote}`,
+        { title: '⚠ 刪除卡包', confirmText: '確認刪除', danger: true },
+      )) return;
   change(`刪除卡包「${name}」`);
   removeEntry(state.library, entry.id);
   ensureActiveEntry();
@@ -1543,14 +1552,17 @@ function deleteCurrentPack() {
   toast(`已刪除卡包「${name}」`, undoAction(currentHistoryId()));
 }
 
-function clearCurrentPack() {
+async function clearCurrentPack() {
   const qCount = state.pack.questions.length;
   const aCount = state.pack.answers.length;
   const iqCount = state.pack.imageQuestions?.length ?? 0;
   const iaCount = state.pack.imageAnswers?.length ?? 0;
   if (!qCount && !aCount && !iqCount && !iaCount) return;
   const name = packDisplayName(state.pack);
-  if (!confirm(`確定要清空卡包「${name}」的所有內容嗎？（${qCount} 題、${aCount} 答、${iqCount} 情境、${iaCount} 圖片）\n（清空後可在提示或變更歷史中復原）`)) return;
+  if (!await appConfirm(
+    `確定要清空卡包「${name}」的所有內容嗎？（${qCount} 題、${aCount} 答、${iqCount} 情境、${iaCount} 圖片）\n（清空後可在提示或變更歷史中復原）`,
+    { title: '⚠ 清空卡包內容', confirmText: '確認清空', danger: true },
+  )) return;
   change(`清空卡包「${name}」內容`);
   state.pack.questions = [];
   state.pack.answers = [];
@@ -1755,7 +1767,7 @@ function bindBatchAndPagination() {
       applyValidation();
     });
 
-    $(`batch-delete-${kind}`).addEventListener('click', () => {
+    $(`batch-delete-${kind}`).addEventListener('click', async () => {
       const sel = state.selectedIndices[kind];
       if (!sel.size) return;
       const unitMap = {
@@ -1765,7 +1777,10 @@ function bindBatchAndPagination() {
         'image-answers': '張圖片卡',
       };
       const unit = unitMap[kind];
-      if (!confirm(`確定要刪除選取的 ${sel.size} ${unit}嗎？\n（刪除後可按「復原」）`)) return;
+      if (!await appConfirm(
+        `確定要刪除選取的 ${sel.size} ${unit}嗎？\n（刪除後可按「復原」）`,
+        { title: '⚠ 批量刪除', confirmText: '確認刪除', danger: true },
+      )) return;
       const count = sel.size;
       change(`批量刪除 ${count} ${unit}`);
       state.pack[prop] = (state.pack[prop] ?? []).filter((_, idx) => !sel.has(idx));
@@ -2905,11 +2920,14 @@ function updateMergePreview() {
   }
 }
 
-function confirmMerge() {
+async function confirmMerge() {
   const ids = checkedMergeIds();
   if (ids.length < 2) return showError($('merge-error'), '請至少選擇兩個卡包');
   const removeSources = $('merge-remove').checked;
-  if (removeSources && !confirm(`合併後會刪除 ${ids.length} 個原本的卡包，確定要繼續嗎？`)) return;
+  if (removeSources && !await appConfirm(
+    `合併後會刪除 ${ids.length} 個原本的卡包，確定要繼續嗎？`,
+    { title: '⚠ 確認合併並刪除原卡包', confirmText: '確認合併', danger: true },
+  )) return;
   const label = $('merge-label').value.trim() || $('merge-label').placeholder;
   change(`合併 ${ids.length} 個卡包為「${label}」`);
   const { entry, stats } = mergeEntries(state.library, ids, { label, removeSources });
@@ -3306,7 +3324,7 @@ function openSettings() {
 }
 
 /** 讀取設定檔文字，將其中的經典／簡報／動圖卡包加入卡包庫 */
-function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, mtimeMs = null, confirmMessage = null } = {}) {
+async function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, mtimeMs = null, confirmMessage = null } = {}) {
   let doc;
   try {
     doc = parseSettings(text);
@@ -3317,7 +3335,10 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
     showError($('settings-load-error'), message);
     return false;
   }
-  if (state.settings && !confirm(confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
+  if (state.settings && !await appConfirm(
+    confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）',
+    { title: '切換遊戲設定檔', confirmText: '確認開啟' },
+  )) return false;
 
   change(`開啟設定檔「${fileName}」`);
   dropPristinePlaceholder();
@@ -3351,8 +3372,11 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   return true;
 }
 
-function unloadSettings() {
-  if (!confirm('確定要關閉設定檔嗎？卡包列表中的卡包會保留，但欄位對應會被清除。')) return;
+async function unloadSettings() {
+  if (!await appConfirm(
+    '確定要關閉設定檔嗎？卡包列表中的卡包會保留，但欄位對應會被清除。',
+    { title: '關閉遊戲設定檔', confirmText: '確認關閉' },
+  )) return;
   state.settings = null;
   saveSettingsState();
   renderAll();
@@ -3530,13 +3554,16 @@ function settingsHasErrors() {
   });
 }
 
-function confirmSettingsErrors() {
+async function confirmSettingsErrors() {
   return !settingsHasErrors() ||
-    confirm('有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？');
+    await appConfirm(
+      '有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？',
+      { title: '⚠ 卡包含有錯誤', confirmText: '仍要繼續', danger: true },
+    );
 }
 
-function downloadSettings() {
-  if (!state.settings || !confirmSettingsErrors()) return;
+async function downloadSettings() {
+  if (!state.settings || !await confirmSettingsErrors()) return;
   let text;
   try {
     text = settingsOutput();
@@ -3555,7 +3582,7 @@ function downloadSettings() {
 }
 
 async function copySettings() {
-  if (!state.settings || !confirmSettingsErrors()) return;
+  if (!state.settings || !await confirmSettingsErrors()) return;
   try {
     await navigator.clipboard.writeText(settingsOutput());
     toast('已複製設定檔內容');
@@ -3567,7 +3594,7 @@ async function copySettings() {
 async function loadSettingsFile(file) {
   if (!file) return;
   try {
-    loadSettingsText(await file.text(), file.name);
+    await loadSettingsText(await file.text(), file.name);
   } catch (err) {
     showError($('settings-load-error'), `無法讀取檔案：${err.message}`);
   }
@@ -3762,7 +3789,7 @@ function updateMulti() {
 }
 
 /** 產生匯出內容；放入設定檔時會套用新的欄位對應 */
-function multiOutput() {
+async function multiOutput() {
   const entries = multiEntries();
   if (!entries.length) return null;
   if (multiMode() === 'merge') {
@@ -3777,7 +3804,10 @@ function multiOutput() {
   const r = multiAssignResult(entries, targetMode);
   if (r.overflow.length) return null;
   if (entries.some((e) => packErrorCount(e.pack) > 0) &&
-      !confirm('有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？')) return null;
+      !await appConfirm(
+        '有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？',
+        { title: '⚠ 卡包含有錯誤', confirmText: '仍要繼續', danger: true },
+      )) return null;
   const nextSlotsByMode = { ...state.settings.slotsByMode, [targetMode]: r.slots };
   const resolved = resolveAllSlots(state.library, state.settings.doc, nextSlotsByMode);
   const shelves = {};
@@ -3803,10 +3833,10 @@ function downloadText(text, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function multiRun(action) {
+async function multiRun(action) {
   let out;
   try {
-    out = multiOutput();
+    out = await multiOutput();
   } catch (err) {
     showError($('multi-error'), `無法匯出：${err.message}`);
     return null;
@@ -3842,7 +3872,7 @@ function copyMulti() {
 async function loadMultiSettingsFile(file) {
   if (!file) return;
   try {
-    const ok = loadSettingsText(await file.text(), file.name, { open: false, errorNode: $('multi-error') });
+    const ok = await loadSettingsText(await file.text(), file.name, { open: false, errorNode: $('multi-error') });
     if (ok) {
       setMultiDefaultStyle();
       // 設定檔中的卡包剛加入列表，重新繪製勾選清單並保留原本的勾選
@@ -4092,7 +4122,7 @@ async function desktopLoad(read, { confirmMessage } = {}) {
   }
   if (!file) return false;
   $('desktop-found').hidden = true;
-  return loadSettingsText(file.text, file.name, { filePath: file.path, mtimeMs: file.mtimeMs, errorNode, confirmMessage });
+  return await loadSettingsText(file.text, file.name, { filePath: file.path, mtimeMs: file.mtimeMs, errorNode, confirmMessage });
 }
 
 /** Electron 會在錯誤訊息前加上 "Error invoking remote method …: Error: " */
@@ -4507,8 +4537,8 @@ async function desktopSave(text, { saveAs = false } = {}) {
   return true;
 }
 
-function saveSettingsToDisk(saveAs) {
-  if (!state.settings || !confirmSettingsErrors()) return;
+async function saveSettingsToDisk(saveAs) {
+  if (!state.settings || !await confirmSettingsErrors()) return;
   let text;
   try {
     text = settingsOutput();
@@ -5981,8 +6011,11 @@ function bindGameMode() {
     renderPlayHistoryModal();
     $('dlg-play-history').showModal();
   });
-  $('play-history-clear').addEventListener('click', () => {
-    if (!confirm(`確定要清空「${getGamePackLabel()}」的試玩歷史紀錄嗎？`)) return;
+  $('play-history-clear').addEventListener('click', async () => {
+    if (!await appConfirm(
+      `確定要清空「${getGamePackLabel()}」的試玩歷史紀錄嗎？`,
+      { title: '⚠ 清空試玩歷史紀錄', confirmText: '確認清空', danger: true },
+    )) return;
     savePlayHistory(storage, getGameStorageKey(), []);
     updateStorageMeter();
     renderPlayHistoryModal();
@@ -6059,7 +6092,7 @@ function appConfirm(message, {
   danger = false,
 } = {}) {
   const dlg = $('dlg-confirm');
-  if (!dlg) return Promise.resolve(confirm(message));
+  if (!dlg) return Promise.resolve(false);
   $('dlg-confirm-title').textContent = title;
   $('dlg-confirm-message').textContent = message;
   const okBtn = $('confirm-ok');

@@ -1633,7 +1633,11 @@ export function packToHtmlPreview(pack, { workshopRefs = [] } = {}) {
   const sourcesHtml = validSources.length
     ? `\n    <div class="sources">原始工作坊來源：${validSources.map((r) => {
         const id = String(r.id).trim();
-        const label = escapeHtml((r.label ?? '').trim() || `工作坊 #${id}`);
+        const rawLabel = String(r.label ?? '')
+          .replace(/\s*[（(]\s*ID\s*\d+\s*[)）]\s*$/i, '')
+          .replace(/^「(.+)」$/, '$1')
+          .trim();
+        const label = escapeHtml(rawLabel || 'Steam 工作坊');
         return `<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=${id}" target="_blank" rel="noopener">🌐 ${label}</a>`;
       }).join(' ')}</div>`
     : '';

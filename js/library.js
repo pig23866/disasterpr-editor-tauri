@@ -55,13 +55,21 @@ export const ORIGIN_LABELS = Object.freeze({
 /** 說明文字長度上限 */
 export const ORIGIN_DETAIL_MAX = 500;
 
+/** 移除工作坊名稱尾端的 (ID 123456) 與外層書名號「」 */
+export function cleanWorkshopRefLabel(label) {
+  return String(label ?? '')
+    .replace(/\s*[（(]\s*ID\s*\d+\s*[)）]\s*$/i, '')
+    .replace(/^「(.+)」$/, '$1')
+    .trim();
+}
+
 /** 正規化工作坊原始來源陣列（僅保留數字物品 ID，依 id 去重） */
 function normalizeWorkshopRefs(raw, fallbackOrigin = null) {
   const map = new Map();
   const push = (id, label) => {
     const cleanId = typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '';
     if (!/^\d+$/.test(cleanId)) return;
-    const cleanLabel = typeof label === 'string' ? label.trim().slice(0, 120) : '';
+    const cleanLabel = cleanWorkshopRefLabel(label).slice(0, 120);
     if (!map.has(cleanId)) {
       map.set(cleanId, { id: cleanId, label: cleanLabel });
     } else if (!map.get(cleanId).label && cleanLabel) {
@@ -92,7 +100,7 @@ export function collectWorkshopRefs(entries) {
     if (!entry) continue;
     const refs = getWorkshopRefs(entry.origin);
     for (const r of refs) {
-      const label = r.label || (entry.pack?.label ?? '').trim();
+      const label = cleanWorkshopRefLabel(r.label || entry.pack?.label || '');
       if (!map.has(r.id)) {
         map.set(r.id, { id: r.id, label: label.slice(0, 120) });
       } else if (!map.get(r.id).label && label) {
